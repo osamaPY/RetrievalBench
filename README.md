@@ -5,7 +5,8 @@
 A small search evaluation engine. It scores retrieval runs with standard IR
 metrics on local BEIR-format datasets and ships a pure-Python Okapi BM25
 baseline plus TF-IDF, exact cosine similarity over precomputed dense vectors,
-reciprocal rank fusion and a Dirichlet query-likelihood reranker, so a
+an approximate IVF index over the same vectors, reciprocal rank fusion and a
+Dirichlet query-likelihood reranker, so a
 benchmark result can be reproduced with `pytest` and the CLI instead of
 relying on a hosted service.
 
@@ -21,8 +22,9 @@ network calls and no dataset downloads.
 - `retrievalbench.tfidf`: in-memory TF-IDF cosine similarity index using smoothed
   idf, raw term frequency, and L2-normalized document and query vectors.
 - `retrievalbench.dense`: `DenseIndex` ranks documents by exact cosine
-  similarity between precomputed vectors, and `load_embeddings` reads
-  `{"_id": ..., "vector": [...]}` JSONL files.
+  similarity between precomputed vectors, `IvfIndex` does approximate cosine
+  search by clustering them into k-means lists and probing the nearest lists,
+  and `load_embeddings` reads `{"_id": ..., "vector": [...]}` JSONL files.
 - `retrievalbench.hybrid`: reciprocal rank fusion (`reciprocal_rank_fusion`) and
   `fused_search` to combine any retrievers that share the `search(query, k)`
   signature.
@@ -33,9 +35,9 @@ network calls and no dataset downloads.
 - `retrievalbench.benchmark`: runs a search function over judged queries and
   reports metrics plus median and p95 search latency.
 - `retrievalbench.cli`: `retrievalbench benchmark --dataset <dir>` prints a
-  summary and can write the result as JSON; `--retriever bm25|tfidf|hybrid|dense`
-  picks the retriever.
-- `reports/build_report.py`: runs BM25, TF-IDF, hybrid, and dense (random
+  summary and can write the result as JSON;
+  `--retriever bm25|tfidf|hybrid|dense|ivf` picks the retriever.
+- `reports/build_report.py`: runs BM25, TF-IDF, hybrid, dense and IVF (random
   projection vectors) on a deterministic synthetic collection, with and without
   the query-likelihood reranker, and writes a self-contained leaderboard page to
   `docs/index.html` (documents, queries, recall@10, nDCG@10, MRR, latency,
@@ -177,10 +179,10 @@ wrote result.json
 
 `--k1` (0 to 100) and `--b` (0 to 1) change the BM25 parameters. The JSON file
 records the package version, retriever parameters, metrics, and latency summary.
-`--retriever bm25|tfidf|hybrid|dense` selects the retriever (default `bm25`);
-`hybrid` fuses BM25 and TF-IDF, and `dense` needs precomputed embeddings. `--rerank lm`
-adds the query-likelihood reranker on top of the selected retriever, with `--mu`
-(default 2000) as its Dirichlet prior.
+`--retriever bm25|tfidf|hybrid|dense|ivf` selects the retriever (default
+`bm25`); `hybrid` fuses BM25 and TF-IDF, and `dense` and `ivf` need precomputed
+embeddings. `--rerank lm` adds the query-likelihood reranker on top of the
+selected retriever, with `--mu` (default 2000) as its Dirichlet prior.
 
 ## Dense embeddings
 
@@ -205,9 +207,21 @@ retrievalbench benchmark --dataset path\to\dataset --retriever dense `
 Scores are exact cosine similarities, so a search evaluates every document and
 returns the top `k` (including negative similarities when `k` is large). Ties
 break by document id. A zero-norm query vector returns no results, and a
-zero-norm document vector scores 0 against any query. There is no approximate
-nearest-neighbour index yet; cost grows linearly with the number of documents
-times the vector dimension.
+zero-norm document vector scores 0 against any query. Exact search cost grows
+linearly with the number of documents times the vector dimension.
+
+For approximate search, `--retriever ivf` clusters the same vectors into
+`--nlist` k-means lists (default 8, capped at the number of nonzero document
+vectors) and scans only the `--nprobe` lists with the closest centroids
+(default 2). Clustering is deterministic (`seed=0`), and with `nprobe` equal to
+the effective `nlist` the results match exact cosine search. Smaller `nprobe`
+is faster but can miss documents in unprobed lists.
+
+```powershell
+retrievalbench benchmark --dataset path\to\dataset --retriever ivf `
+  --corpus-embeddings corpus_vectors.jsonl --query-embeddings query_vectors.jsonl `
+  --nlist 16 --nprobe 4 --k 10
+```
 
 ## Leaderboard report
 
@@ -221,7 +235,8 @@ a pipeline sanity check rather than a public benchmark result. Index memory is
 the retained Python allocation reported by `tracemalloc`; latency is one timed
 call per query, same as the CLI. Dense vectors are deterministic 32-dimensional
 random projections of bag-of-words token counts, standing in for a learned
-embedding model on the synthetic collection. The synthetic collection is short
+embedding model on the synthetic collection; the `ivf` row clusters those same
+vectors into 8 lists and probes 2. The synthetic collection is short
 random documents, and there the reranker lowers recall@10 and nDCG@10 compared
 with BM25 alone; the report keeps those rows as an honest baseline.
 
@@ -262,6 +277,15 @@ query_vectors = load_embeddings("query_vectors.jsonl")
 results = index.search(query_vectors["q1"], k=5)
 ```
 
+`IvfIndex` takes the same vectors and adds the cluster parameters:
+
+```python
+from retrievalbench import IvfIndex
+
+index = IvfIndex(load_embeddings("corpus_vectors.jsonl"), nlist=16, nprobe=4)
+results = index.search(query_vectors["q1"], k=5)
+```
+
 ## Tests
 
 ```powershell
@@ -269,18 +293,19 @@ pytest
 ```
 
 The suite covers metric formulas and validation, BM25 scoring and tie-breaking,
-TF-IDF scoring, dense cosine search and embedding loading, reciprocal rank
-fusion, query-likelihood reranking, dataset parsing errors, benchmark
-aggregation, and the CLI.
+TF-IDF scoring, dense cosine search, IVF clustering and list probing, embedding
+loading, reciprocal rank fusion, query-likelihood reranking, dataset parsing
+errors, benchmark aggregation, and the CLI.
 
 ## Limitations
 
-- Only in-memory lexical retrievers (BM25 and TF-IDF), exact cosine search over
-  precomputed dense vectors, reciprocal rank fusion and the Dirichlet
-  query-likelihood reranker are included; there is no built-in embedding model,
-  no ANN index, no learned reranker, and no learned fusion weights. Other
-  retrievers can be scored through the Python API. The corpus, postings,
-  vectors, and rankings all live in memory, so this is meant for small datasets.
+- Only in-memory lexical retrievers (BM25 and TF-IDF), exact cosine search and
+  a k-means IVF index over precomputed dense vectors, reciprocal rank fusion
+  and the Dirichlet query-likelihood reranker are included; there is no
+  built-in embedding model, no compressed or graph ANN index, no learned
+  reranker, and no learned fusion weights. Other retrievers can be scored
+  through the Python API. The corpus, postings, vectors, and rankings all live
+  in memory, so this is meant for small datasets.
 - No stemming, stopword removal, or query expansion; tokens are lowercase
   Unicode words.
 - Latency is measured in-process in a single run, with no warm-up and no

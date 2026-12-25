@@ -231,6 +231,9 @@ def test_dense_requires_embedding_flags(tiny_dataset_dir, capsys):
     code = main(["benchmark", "--dataset", str(tiny_dataset_dir), "--retriever", "dense"])
     assert code == 1
     assert "requires --corpus-embeddings and --query-embeddings" in capsys.readouterr().err
+    code = main(["benchmark", "--dataset", str(tiny_dataset_dir), "--retriever", "ivf"])
+    assert code == 1
+    assert "requires --corpus-embeddings and --query-embeddings" in capsys.readouterr().err
     code = main(
         [
             "benchmark",
@@ -241,7 +244,66 @@ def test_dense_requires_embedding_flags(tiny_dataset_dir, capsys):
         ]
     )
     assert code == 1
-    assert "require --retriever dense" in capsys.readouterr().err
+    assert "require --retriever dense or ivf" in capsys.readouterr().err
+
+
+def test_ivf_retriever_json(tmp_path, tiny_dataset_dir, capsys):
+    corpus_vectors, query_vectors = tiny_dense_vectors(tmp_path)
+    output = tmp_path / "ivf.json"
+    code = main(
+        [
+            "benchmark",
+            "--dataset",
+            str(tiny_dataset_dir),
+            "--retriever",
+            "ivf",
+            "--corpus-embeddings",
+            str(corpus_vectors),
+            "--query-embeddings",
+            str(query_vectors),
+            "--nlist",
+            "4",
+            "--nprobe",
+            "2",
+            "--k",
+            "2",
+            "--json",
+            str(output),
+        ]
+    )
+    assert code == 0
+    out = capsys.readouterr().out
+    assert "recall@2: 1.0000" in out
+    assert "mrr: 1.0000" in out
+    payload = json.loads(output.read_text(encoding="utf-8"))
+    assert payload["retriever"] == {
+        "name": "ivf",
+        "dimension": 2,
+        "nlist": 4,
+        "nprobe": 2,
+        "corpus_embeddings": str(corpus_vectors),
+        "query_embeddings": str(query_vectors),
+    }
+    assert payload["metrics"]["recall@2"] == pytest.approx(1.0)
+    code = main(
+        [
+            "benchmark",
+            "--dataset",
+            str(tiny_dataset_dir),
+            "--retriever",
+            "ivf",
+            "--corpus-embeddings",
+            str(corpus_vectors),
+            "--query-embeddings",
+            str(query_vectors),
+            "--nlist",
+            "2",
+            "--nprobe",
+            "3",
+        ]
+    )
+    assert code == 1
+    assert "nprobe must not be greater than nlist" in capsys.readouterr().err
 
 
 def test_dense_rejects_mismatched_embedding_ids(tmp_path, tiny_dataset_dir, capsys):

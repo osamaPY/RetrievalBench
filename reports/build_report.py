@@ -15,6 +15,7 @@ from retrievalbench import (
     BM25Index,
     Dataset,
     DenseIndex,
+    IvfIndex,
     TfidfIndex,
     fused_search,
     query_likelihood_rerank,
@@ -30,6 +31,8 @@ TOPIC_WORDS = 8
 DOCS_PER_TOPIC = 30
 QUERIES_PER_TOPIC = 4
 DENSE_DIM = 32
+IVF_NLISTS = 8
+IVF_NPROBES = 2
 DEFAULT_OUTPUT = Path(__file__).resolve().parent.parent / "docs" / "index.html"
 
 
@@ -153,11 +156,20 @@ def _builders(
     def dense_lm(corpus: Mapping[str, str]) -> Any:
         return query_likelihood_rerank(dense(corpus), corpus)
 
+    def ivf(corpus: Mapping[str, str]) -> Any:
+        index = IvfIndex(doc_vectors, nlist=IVF_NLISTS, nprobe=IVF_NPROBES)
+
+        def search(query: str, k: int = 10) -> Any:
+            return index.search(query_vectors[query], k)
+
+        return search
+
     return (
         ("bm25", bm25),
         ("tfidf", tfidf),
         ("hybrid", hybrid),
         ("dense", dense),
+        ("ivf", ivf),
         ("bm25+lm", bm25_lm),
         ("hybrid+lm", hybrid_lm),
         ("dense+lm", dense_lm),
@@ -242,7 +254,8 @@ topics can still match query terms.</p>
 Hybrid fuses both rankings with reciprocal rank fusion (rrf_k=60, depth=100).
 Dense uses exact cosine similarity over {DENSE_DIM}-dimensional random projections of
 bag-of-words vectors, seeded with {SEED}; it stands in for a learned embedding model
-on this synthetic collection.</li>
+on this synthetic collection. IVF clusters those same vectors with k-means into
+{IVF_NLISTS} lists and scans the {IVF_NPROBES} closest lists per query.</li>
 <li>Rows ending in <code>+lm</code> rerank the top 100 candidates of the base
 retriever with Dirichlet-smoothed query likelihood (mu=2000) and return the top
 {k}. The reranker scores each candidate independently, so it can reorder the cut
