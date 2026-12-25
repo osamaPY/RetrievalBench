@@ -5,7 +5,13 @@ from .bm25 import BM25Index, tokenize
 from .data import Dataset, load_beir
 from .dense import DenseIndex, IvfIndex, load_embeddings
 from .hybrid import fused_search, reciprocal_rank_fusion
-from .metrics import evaluate_rankings, ndcg_at_k, recall_at_k, reciprocal_rank
+from .metrics import (
+    evaluate_rankings,
+    ndcg_at_k,
+    paired_bootstrap,
+    recall_at_k,
+    reciprocal_rank,
+)
 from .rerank import query_likelihood_rerank
 from .tfidf import TfidfIndex
 
@@ -23,6 +29,7 @@ __all__ = [
     "load_beir",
     "load_embeddings",
     "ndcg_at_k",
+    "paired_bootstrap",
     "query_likelihood_rerank",
     "recall_at_k",
     "reciprocal_rank",

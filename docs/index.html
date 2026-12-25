@@ -32,14 +32,34 @@ topics can still match query terms.</p>
 <th>median ms</th><th>p95 ms</th><th>index memory KB</th></tr>
 </thead>
 <tbody>
-<tr><td>bm25</td><td>0.2324</td><td>0.8784</td><td>0.9875</td><td>0.090</td><td>0.123</td><td>324.7</td></tr>
-<tr><td>tfidf</td><td>0.2216</td><td>0.8338</td><td>0.9583</td><td>0.196</td><td>0.228</td><td>470.0</td></tr>
-<tr><td>hybrid</td><td>0.2300</td><td>0.8725</td><td>0.9875</td><td>0.535</td><td>0.611</td><td>772.2</td></tr>
-<tr><td>dense</td><td>0.1887</td><td>0.7046</td><td>0.8738</td><td>0.819</td><td>0.835</td><td>347.7</td></tr>
-<tr><td>ivf</td><td>0.1868</td><td>0.7052</td><td>0.8654</td><td>0.262</td><td>0.301</td><td>359.0</td></tr>
-<tr><td>bm25+lm</td><td>0.2247</td><td>0.8441</td><td>0.9542</td><td>0.313</td><td>0.400</td><td>678.9</td></tr>
-<tr><td>hybrid+lm</td><td>0.2240</td><td>0.8423</td><td>0.9542</td><td>0.807</td><td>1.402</td><td>1129.9</td></tr>
-<tr><td>dense+lm</td><td>0.2260</td><td>0.8476</td><td>0.9542</td><td>1.044</td><td>1.090</td><td>705.8</td></tr>
+<tr><td>bm25</td><td>0.2324</td><td>0.8784</td><td>0.9875</td><td>0.079</td><td>0.119</td><td>324.7</td></tr>
+<tr><td>tfidf</td><td>0.2216</td><td>0.8338</td><td>0.9583</td><td>0.192</td><td>0.225</td><td>470.0</td></tr>
+<tr><td>hybrid</td><td>0.2300</td><td>0.8725</td><td>0.9875</td><td>0.523</td><td>0.614</td><td>772.2</td></tr>
+<tr><td>dense</td><td>0.1887</td><td>0.7046</td><td>0.8738</td><td>0.794</td><td>0.826</td><td>347.7</td></tr>
+<tr><td>ivf</td><td>0.1868</td><td>0.7052</td><td>0.8654</td><td>0.260</td><td>0.303</td><td>359.0</td></tr>
+<tr><td>bm25+lm</td><td>0.2247</td><td>0.8441</td><td>0.9542</td><td>0.302</td><td>0.371</td><td>678.9</td></tr>
+<tr><td>hybrid+lm</td><td>0.2240</td><td>0.8423</td><td>0.9542</td><td>0.734</td><td>0.862</td><td>1129.9</td></tr>
+<tr><td>dense+lm</td><td>0.2260</td><td>0.8476</td><td>0.9542</td><td>1.056</td><td>1.094</td><td>705.8</td></tr>
+</tbody>
+</table>
+<h2>Paired comparison vs bm25</h2>
+<p class="muted">Mean metric difference (retriever minus bm25) with a 95%
+percentile interval from a paired bootstrap over the 40 judged queries
+(2000 resamples, seed 0). The interval reflects
+query-sampling variability on this synthetic collection only.</p>
+<table>
+<thead>
+<tr><th>Retriever</th><th>Recall@10 diff [95% CI]</th><th>nDCG@10 diff [95% CI]</th>
+<th>MRR diff [95% CI]</th></tr>
+</thead>
+<tbody>
+<tr><td>tfidf</td><td>-0.0108 [-0.0208, -0.0018]</td><td>-0.0446 [-0.0860, -0.0030]</td><td>-0.0292 [-0.0833, +0.0250]</td></tr>
+<tr><td>hybrid</td><td>-0.0023 [-0.0076, +0.0031]</td><td>-0.0059 [-0.0276, +0.0149]</td><td>+0.0000 [-0.0375, +0.0375]</td></tr>
+<tr><td>dense</td><td>-0.0436 [-0.0665, -0.0227]</td><td>-0.1738 [-0.2577, -0.0951]</td><td>-0.1138 [-0.2033, -0.0367]</td></tr>
+<tr><td>ivf</td><td>-0.0456 [-0.0742, -0.0214]</td><td>-0.1732 [-0.2727, -0.0874]</td><td>-0.1221 [-0.2179, -0.0387]</td></tr>
+<tr><td>bm25+lm</td><td>-0.0077 [-0.0168, +0.0015]</td><td>-0.0344 [-0.0774, +0.0044]</td><td>-0.0333 [-0.0958, +0.0208]</td></tr>
+<tr><td>hybrid+lm</td><td>-0.0084 [-0.0173, +0.0006]</td><td>-0.0362 [-0.0783, +0.0023]</td><td>-0.0333 [-0.0958, +0.0208]</td></tr>
+<tr><td>dense+lm</td><td>-0.0064 [-0.0149, +0.0022]</td><td>-0.0308 [-0.0718, +0.0072]</td><td>-0.0333 [-0.0958, +0.0208]</td></tr>
 </tbody>
 </table>
 <h2>Method</h2>
@@ -59,6 +79,8 @@ but cannot add documents the first stage missed.</li>
 index build, with no warm-up and no repeated trials. Treat it as a smoke check.</li>
 <li>Index memory is the retained Python allocation reported by <code>tracemalloc</code>
 after building each index.</li>
+<li>Paired comparisons resample queries with replacement and report the 2.5th and
+97.5th percentiles of the mean difference; queries are the resampling unit.</li>
 </ul>
 <h2>Limitations</h2>
 <p>This collection is synthetic and small. It checks that the pipeline runs and the
