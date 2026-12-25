@@ -172,6 +172,56 @@ def test_unknown_retriever_is_rejected(tiny_dataset_dir, capsys):
     assert "invalid choice" in capsys.readouterr().err
 
 
+def test_lm_rerank_json(tiny_dataset_dir, capsys):
+    output = tiny_dataset_dir / "rerank.json"
+    code = main(
+        [
+            "benchmark",
+            "--dataset",
+            str(tiny_dataset_dir),
+            "--retriever",
+            "hybrid",
+            "--rerank",
+            "lm",
+            "--mu",
+            "500",
+            "--k",
+            "2",
+            "--json",
+            str(output),
+        ]
+    )
+    assert code == 0
+    assert "ndcg@2: 0.8155" in capsys.readouterr().out
+    payload = json.loads(output.read_text(encoding="utf-8"))
+    assert payload["retriever"] == {
+        "name": "hybrid",
+        "components": ["bm25", "tfidf"],
+        "k1": 1.5,
+        "b": 0.75,
+        "rrf_k": 60,
+        "depth": 100,
+        "rerank": {"name": "lm", "mu": 500.0, "depth": 100},
+    }
+    assert payload["metrics"]["recall@2"] == pytest.approx(1.0)
+
+
+def test_lm_rerank_rejects_non_positive_mu(tiny_dataset_dir, capsys):
+    code = main(
+        [
+            "benchmark",
+            "--dataset",
+            str(tiny_dataset_dir),
+            "--rerank",
+            "lm",
+            "--mu",
+            "0",
+        ]
+    )
+    assert code == 1
+    assert "mu must be positive" in capsys.readouterr().err
+
+
 def test_module_invocation(tiny_dataset_dir):
     repo_root = Path(__file__).resolve().parents[1]
     proc = subprocess.run(

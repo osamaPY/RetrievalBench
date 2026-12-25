@@ -32,15 +32,21 @@ topics can still match query terms.</p>
 <th>median ms</th><th>p95 ms</th><th>index memory KB</th></tr>
 </thead>
 <tbody>
-<tr><td>bm25</td><td>0.2324</td><td>0.8784</td><td>0.9875</td><td>0.088</td><td>0.122</td><td>324.7</td></tr>
-<tr><td>tfidf</td><td>0.2216</td><td>0.8338</td><td>0.9583</td><td>0.187</td><td>0.220</td><td>470.0</td></tr>
-<tr><td>hybrid</td><td>0.2300</td><td>0.8725</td><td>0.9875</td><td>0.535</td><td>0.612</td><td>772.2</td></tr>
+<tr><td>bm25</td><td>0.2324</td><td>0.8784</td><td>0.9875</td><td>0.081</td><td>0.121</td><td>324.7</td></tr>
+<tr><td>tfidf</td><td>0.2216</td><td>0.8338</td><td>0.9583</td><td>0.201</td><td>0.239</td><td>470.0</td></tr>
+<tr><td>hybrid</td><td>0.2300</td><td>0.8725</td><td>0.9875</td><td>0.528</td><td>0.626</td><td>772.2</td></tr>
+<tr><td>bm25+lm</td><td>0.2247</td><td>0.8441</td><td>0.9542</td><td>0.305</td><td>0.373</td><td>678.9</td></tr>
+<tr><td>hybrid+lm</td><td>0.2240</td><td>0.8423</td><td>0.9542</td><td>0.734</td><td>0.870</td><td>1129.9</td></tr>
 </tbody>
 </table>
 <h2>Method</h2>
 <ul>
 <li>BM25 uses k1=1.5 and b=0.75. TF-IDF uses smoothed idf and cosine similarity.
 Hybrid fuses both rankings with reciprocal rank fusion (rrf_k=60, depth=100).</li>
+<li>Rows ending in <code>+lm</code> rerank the top 100 candidates of the base
+retriever with Dirichlet-smoothed query likelihood (mu=2000) and return the top
+10. The reranker scores each candidate independently, so it can reorder the cut
+but cannot add documents the first stage missed.</li>
 <li>Metrics are averaged over queries with at least one positive judgement.</li>
 <li>Latency is one timed <code>search(query, k)</code> call per query after a single
 index build, with no warm-up and no repeated trials. Treat it as a smoke check.</li>

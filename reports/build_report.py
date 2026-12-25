@@ -10,7 +10,14 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, TypedDict
 
-from retrievalbench import BM25Index, Dataset, TfidfIndex, fused_search, run_benchmark
+from retrievalbench import (
+    BM25Index,
+    Dataset,
+    TfidfIndex,
+    fused_search,
+    query_likelihood_rerank,
+    run_benchmark,
+)
 
 SEED = 2026
 K = 10
@@ -97,7 +104,20 @@ def _builders() -> tuple[tuple[str, Callable[[Mapping[str, str]], Any]], ...]:
     def hybrid(corpus: Mapping[str, str]) -> Any:
         return fused_search([BM25Index(corpus).search, TfidfIndex(corpus).search])
 
-    return (("bm25", bm25), ("tfidf", tfidf), ("hybrid", hybrid))
+    def bm25_lm(corpus: Mapping[str, str]) -> Any:
+        return query_likelihood_rerank(BM25Index(corpus).search, corpus)
+
+    def hybrid_lm(corpus: Mapping[str, str]) -> Any:
+        fused = fused_search([BM25Index(corpus).search, TfidfIndex(corpus).search])
+        return query_likelihood_rerank(fused, corpus)
+
+    return (
+        ("bm25", bm25),
+        ("tfidf", tfidf),
+        ("hybrid", hybrid),
+        ("bm25+lm", bm25_lm),
+        ("hybrid+lm", hybrid_lm),
+    )
 
 
 def evaluate_retrievers(dataset: Dataset, k: int = K) -> list[Row]:
@@ -175,6 +195,10 @@ topics can still match query terms.</p>
 <ul>
 <li>BM25 uses k1=1.5 and b=0.75. TF-IDF uses smoothed idf and cosine similarity.
 Hybrid fuses both rankings with reciprocal rank fusion (rrf_k=60, depth=100).</li>
+<li>Rows ending in <code>+lm</code> rerank the top 100 candidates of the base
+retriever with Dirichlet-smoothed query likelihood (mu=2000) and return the top
+{k}. The reranker scores each candidate independently, so it can reorder the cut
+but cannot add documents the first stage missed.</li>
 <li>Metrics are averaged over queries with at least one positive judgement.</li>
 <li>Latency is one timed <code>search(query, k)</code> call per query after a single
 index build, with no warm-up and no repeated trials. Treat it as a smoke check.</li>
