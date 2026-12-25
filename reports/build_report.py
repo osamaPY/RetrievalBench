@@ -8,6 +8,7 @@ import math
 import random
 import tracemalloc
 from collections.abc import Callable, Mapping, Sequence
+from itertools import islice
 from pathlib import Path
 from typing import Any, TypedDict
 
@@ -18,6 +19,7 @@ from retrievalbench import (
     IvfIndex,
     TfidfIndex,
     fused_search,
+    paired_bootstrap,
     query_likelihood_rerank,
     run_benchmark,
     tokenize,
@@ -33,6 +35,9 @@ QUERIES_PER_TOPIC = 4
 DENSE_DIM = 32
 IVF_NLISTS = 8
 IVF_NPROBES = 2
+COMPARE_BASELINE = "bm25"
+BOOTSTRAP_SAMPLES = 2000
+BOOTSTRAP_SEED = 0
 DEFAULT_OUTPUT = Path(__file__).resolve().parent.parent / "docs" / "index.html"
 
 
@@ -41,6 +46,13 @@ class Row(TypedDict):
     metrics: dict[str, float]
     latency_ms: dict[str, float]
     memory_kb: float
+
+
+class Comparison(TypedDict):
+    name: str
+    recall: dict[str, Any]
+    ndcg: dict[str, Any]
+    mrr: dict[str, Any]
 
 
 def build_collection(seed: int = SEED) -> Dataset:
@@ -176,12 +188,23 @@ def _builders(
     )
 
 
-def evaluate_retrievers(dataset: Dataset, k: int = K) -> list[Row]:
+def evaluate_retrievers(
+    dataset: Dataset, k: int = K
+) -> tuple[list[Row], dict[str, dict[str, list[str]]]]:
     doc_vectors, query_vectors = build_dense_vectors(dataset)
+    query_ids = sorted(dataset.qrels)
     rows: list[Row] = []
+    rankings: dict[str, dict[str, list[str]]] = {}
     for name, build in _builders(doc_vectors, query_vectors):
         search, memory_bytes = measure_memory(lambda build=build: build(dataset.corpus))
         result = run_benchmark(dataset, search, k=k)
+        rankings[name] = {
+            query_id: [
+                doc_id
+                for doc_id, _ in islice(search(dataset.queries[query_id], k), k)
+            ]
+            for query_id in query_ids
+        }
         rows.append(
             {
                 "name": name,
@@ -190,10 +213,67 @@ def evaluate_retrievers(dataset: Dataset, k: int = K) -> list[Row]:
                 "memory_kb": memory_bytes / 1024.0,
             }
         )
-    return rows
+    return rows, rankings
 
 
-def render_report(dataset: Dataset, rows: Sequence[Row], k: int) -> str:
+def compare_retrievers(
+    dataset: Dataset,
+    rankings: Mapping[str, Mapping[str, Sequence[str]]],
+    k: int = K,
+) -> list[Comparison]:
+    baseline = rankings[COMPARE_BASELINE]
+    comparisons: list[Comparison] = []
+    for name, runs in rankings.items():
+        if name == COMPARE_BASELINE:
+            continue
+        comparisons.append(
+            {
+                "name": name,
+                "recall": paired_bootstrap(
+                    runs,
+                    baseline,
+                    dataset.qrels,
+                    k=k,
+                    metric="recall",
+                    samples=BOOTSTRAP_SAMPLES,
+                    seed=BOOTSTRAP_SEED,
+                ),
+                "ndcg": paired_bootstrap(
+                    runs,
+                    baseline,
+                    dataset.qrels,
+                    k=k,
+                    metric="ndcg",
+                    samples=BOOTSTRAP_SAMPLES,
+                    seed=BOOTSTRAP_SEED,
+                ),
+                "mrr": paired_bootstrap(
+                    runs,
+                    baseline,
+                    dataset.qrels,
+                    k=k,
+                    metric="mrr",
+                    samples=BOOTSTRAP_SAMPLES,
+                    seed=BOOTSTRAP_SEED,
+                ),
+            }
+        )
+    return comparisons
+
+
+def _format_ci(result: Mapping[str, Any]) -> str:
+    return (
+        f"{result['difference']:+.4f} "
+        f"[{result['ci_low']:+.4f}, {result['ci_high']:+.4f}]"
+    )
+
+
+def render_report(
+    dataset: Dataset,
+    rows: Sequence[Row],
+    comparisons: Sequence[Comparison],
+    k: int,
+) -> str:
     evaluated = [
         query_id
         for query_id, judgements in dataset.qrels.items()
@@ -210,6 +290,15 @@ def render_report(dataset: Dataset, rows: Sequence[Row], k: int) -> str:
         f"<td>{row['memory_kb']:.1f}</td>"
         "</tr>"
         for row in rows
+    )
+    comparison_rows = "\n".join(
+        "<tr>"
+        f"<td>{html.escape(item['name'])}</td>"
+        f"<td>{_format_ci(item['recall'])}</td>"
+        f"<td>{_format_ci(item['ndcg'])}</td>"
+        f"<td>{_format_ci(item['mrr'])}</td>"
+        "</tr>"
+        for item in comparisons
     )
     return f"""<!DOCTYPE html>
 <html lang="en">
@@ -248,6 +337,20 @@ topics can still match query terms.</p>
 {body_rows}
 </tbody>
 </table>
+<h2>Paired comparison vs {COMPARE_BASELINE}</h2>
+<p class="muted">Mean metric difference (retriever minus {COMPARE_BASELINE}) with a 95%
+percentile interval from a paired bootstrap over the {len(evaluated)} judged queries
+({BOOTSTRAP_SAMPLES} resamples, seed {BOOTSTRAP_SEED}). The interval reflects
+query-sampling variability on this synthetic collection only.</p>
+<table>
+<thead>
+<tr><th>Retriever</th><th>Recall@{k} diff [95% CI]</th><th>nDCG@{k} diff [95% CI]</th>
+<th>MRR diff [95% CI]</th></tr>
+</thead>
+<tbody>
+{comparison_rows}
+</tbody>
+</table>
 <h2>Method</h2>
 <ul>
 <li>BM25 uses k1=1.5 and b=0.75. TF-IDF uses smoothed idf and cosine similarity.
@@ -265,6 +368,8 @@ but cannot add documents the first stage missed.</li>
 index build, with no warm-up and no repeated trials. Treat it as a smoke check.</li>
 <li>Index memory is the retained Python allocation reported by <code>tracemalloc</code>
 after building each index.</li>
+<li>Paired comparisons resample queries with replacement and report the 2.5th and
+97.5th percentiles of the mean difference; queries are the resampling unit.</li>
 </ul>
 <h2>Limitations</h2>
 <p>This collection is synthetic and small. It checks that the pipeline runs and the
@@ -278,8 +383,9 @@ for real evaluation.</p>
 
 def main() -> None:
     dataset = build_collection()
-    rows = evaluate_retrievers(dataset, k=K)
-    page = render_report(dataset, rows, k=K)
+    rows, rankings = evaluate_retrievers(dataset, k=K)
+    comparisons = compare_retrievers(dataset, rankings, k=K)
+    page = render_report(dataset, rows, comparisons, k=K)
     DEFAULT_OUTPUT.parent.mkdir(parents=True, exist_ok=True)
     DEFAULT_OUTPUT.write_text(page, encoding="utf-8")
     for row in rows:

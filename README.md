@@ -16,7 +16,8 @@ network calls and no dataset downloads.
 ## What is included
 
 - `retrievalbench.metrics`: Recall@k, graded nDCG@k, MRR (mean reciprocal rank),
-  and `evaluate_rankings` to average them over judged queries.
+  `evaluate_rankings` to average them over judged queries, and `paired_bootstrap`
+  for a paired 95% confidence interval on the difference between two runs.
 - `retrievalbench.bm25`: in-memory BM25 index with configurable `k1` and `b`,
   lowercase Unicode tokenization, and deterministic tie-breaking by document id.
 - `retrievalbench.tfidf`: in-memory TF-IDF cosine similarity index using smoothed
@@ -41,7 +42,7 @@ network calls and no dataset downloads.
   projection vectors) on a deterministic synthetic collection, with and without
   the query-likelihood reranker, and writes a self-contained leaderboard page to
   `docs/index.html` (documents, queries, recall@10, nDCG@10, MRR, latency,
-  and index memory).
+  index memory, and paired bootstrap intervals against BM25).
 
 ## Install
 
@@ -110,6 +111,14 @@ numbers.
 The benchmarking run uses a single indexing pass, no warm-up, and one timed
 call per query. Treat the latency numbers as a smoke check, not a controlled
 performance comparison.
+
+`paired_bootstrap(rankings_a, rankings_b, qrels)` compares two runs on the same
+judged queries for `recall`, `ndcg` or `mrr` at cutoff `k`. It resamples the
+queries with replacement (2000 times, `seed=0` by default) and returns both
+means, their difference, and the 2.5th/97.5th percentiles of the resampled mean
+difference as a 95% interval. The queries are the resampling unit, so the
+interval reflects query-sampling variability only; it does not capture corpus
+or index-build variation.
 
 BM25 uses `log(1 + (N - df + 0.5) / (df + 0.5))` for IDF and
 `qtf * idf * tf * (k1 + 1) / (tf + k1 * (1 - b + b * dl / avgdl))` per query
@@ -238,7 +247,9 @@ random projections of bag-of-words token counts, standing in for a learned
 embedding model on the synthetic collection; the `ivf` row clusters those same
 vectors into 8 lists and probes 2. The synthetic collection is short
 random documents, and there the reranker lowers recall@10 and nDCG@10 compared
-with BM25 alone; the report keeps those rows as an honest baseline.
+with BM25 alone; the report keeps those rows as an honest baseline. The paired
+comparison table shows each retriever's mean difference from BM25 with a 95%
+bootstrap interval.
 
 ## Library use
 
