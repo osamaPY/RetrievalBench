@@ -4,9 +4,10 @@
 
 A small search evaluation engine. It scores retrieval runs with standard IR
 metrics on local BEIR-format datasets and ships a pure-Python Okapi BM25
-baseline plus TF-IDF, reciprocal rank fusion and a Dirichlet query-likelihood
-reranker, so a benchmark result can be
-reproduced with `pytest` and the CLI instead of relying on a hosted service.
+baseline plus TF-IDF, exact cosine similarity over precomputed dense vectors,
+reciprocal rank fusion and a Dirichlet query-likelihood reranker, so a
+benchmark result can be reproduced with `pytest` and the CLI instead of
+relying on a hosted service.
 
 Everything here uses the Python standard library at runtime. There are no
 network calls and no dataset downloads.
@@ -19,6 +20,9 @@ network calls and no dataset downloads.
   lowercase Unicode tokenization, and deterministic tie-breaking by document id.
 - `retrievalbench.tfidf`: in-memory TF-IDF cosine similarity index using smoothed
   idf, raw term frequency, and L2-normalized document and query vectors.
+- `retrievalbench.dense`: `DenseIndex` ranks documents by exact cosine
+  similarity between precomputed vectors, and `load_embeddings` reads
+  `{"_id": ..., "vector": [...]}` JSONL files.
 - `retrievalbench.hybrid`: reciprocal rank fusion (`reciprocal_rank_fusion`) and
   `fused_search` to combine any retrievers that share the `search(query, k)`
   signature.
@@ -29,7 +33,8 @@ network calls and no dataset downloads.
 - `retrievalbench.benchmark`: runs a search function over judged queries and
   reports metrics plus median and p95 search latency.
 - `retrievalbench.cli`: `retrievalbench benchmark --dataset <dir>` prints a
-  summary and can write the result as JSON.
+  summary and can write the result as JSON; `--retriever bm25|tfidf|hybrid|dense`
+  picks the retriever.
 - `reports/build_report.py`: runs BM25, TF-IDF, and hybrid on a deterministic
   synthetic collection, with and without the query-likelihood reranker, and
   writes a self-contained leaderboard page to
@@ -172,10 +177,37 @@ wrote result.json
 
 `--k1` (0 to 100) and `--b` (0 to 1) change the BM25 parameters. The JSON file
 records the package version, retriever parameters, metrics, and latency summary.
-`--retriever bm25|tfidf|hybrid` selects the retriever (default `bm25`);
-`hybrid` fuses BM25 and TF-IDF. `--rerank lm` adds the query-likelihood reranker
-on top of the selected retriever, with `--mu` (default 2000) as its Dirichlet
-prior.
+`--retriever bm25|tfidf|hybrid|dense` selects the retriever (default `bm25`);
+`hybrid` fuses BM25 and TF-IDF, and `dense` needs precomputed embeddings. `--rerank lm`
+adds the query-likelihood reranker on top of the selected retriever, with `--mu`
+(default 2000) as its Dirichlet prior.
+
+## Dense embeddings
+
+`dense` mode takes precomputed vectors, so there is no built-in embedding model
+and no network call. Pass two JSONL files:
+
+```text
+vectors.jsonl   {"_id": "d1", "vector": [0.12, -0.03, 0.41]}
+```
+
+One file holds document vectors keyed by `_id` from `corpus.jsonl`, the other
+holds query vectors keyed by `_id` from `queries.jsonl`. Ids must match the
+dataset exactly and every vector in a file must have the same, non-empty
+dimension with finite numbers. The CLI maps each query text to its query
+vector, and rejects duplicate query texts that point to different vectors.
+
+```powershell
+retrievalbench benchmark --dataset path\to\dataset --retriever dense `
+  --corpus-embeddings corpus_vectors.jsonl --query-embeddings query_vectors.jsonl --k 10
+```
+
+Scores are exact cosine similarities, so a search evaluates every document and
+returns the top `k` (including negative similarities when `k` is large). Ties
+break by document id. A zero-norm query vector returns no results, and a
+zero-norm document vector scores 0 against any query. There is no approximate
+nearest-neighbour index yet; cost grows linearly with the number of documents
+times the vector dimension.
 
 ## Leaderboard report
 
@@ -218,6 +250,16 @@ print(result["latency_ms"])
 `search(query: str, k: int) -> sequence[(doc_id, score)]`, so a different
 retriever can be scored without changing the metrics or data code.
 
+Dense search fits the same interface with a vector lookup:
+
+```python
+from retrievalbench import DenseIndex, load_embeddings
+
+index = DenseIndex(load_embeddings("corpus_vectors.jsonl"))
+query_vectors = load_embeddings("query_vectors.jsonl")
+results = index.search(query_vectors["q1"], k=5)
+```
+
 ## Tests
 
 ```powershell
@@ -225,16 +267,18 @@ pytest
 ```
 
 The suite covers metric formulas and validation, BM25 scoring and tie-breaking,
-TF-IDF scoring, reciprocal rank fusion, query-likelihood reranking, dataset
-parsing errors, benchmark aggregation, and the CLI.
+TF-IDF scoring, dense cosine search and embedding loading, reciprocal rank
+fusion, query-likelihood reranking, dataset parsing errors, benchmark
+aggregation, and the CLI.
 
 ## Limitations
 
-- Only in-memory lexical retrievers (BM25 and TF-IDF), reciprocal rank fusion
-  and the Dirichlet query-likelihood reranker are included; there are no dense
-  embeddings, ANN indexes, learned rerankers, or learned fusion weights. Other
-  retrievers can be scored through the Python API. The corpus, postings, and
-  rankings all live in memory, so this is meant for small datasets.
+- Only in-memory lexical retrievers (BM25 and TF-IDF), exact cosine search over
+  precomputed dense vectors, reciprocal rank fusion and the Dirichlet
+  query-likelihood reranker are included; there is no built-in embedding model,
+  no ANN index, no learned reranker, and no learned fusion weights. Other
+  retrievers can be scored through the Python API. The corpus, postings,
+  vectors, and rankings all live in memory, so this is meant for small datasets.
 - No stemming, stopword removal, or query expansion; tokens are lowercase
   Unicode words.
 - Latency is measured in-process in a single run, with no warm-up and no
