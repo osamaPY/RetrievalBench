@@ -14,6 +14,7 @@ from .benchmark import run_benchmark
 from .bm25 import BM25Index
 from .data import load_beir
 from .hybrid import DEFAULT_DEPTH, DEFAULT_RRF_K, fused_search
+from .rerank import DEFAULT_MU, query_likelihood_rerank
 from .tfidf import TfidfIndex
 
 
@@ -23,7 +24,7 @@ def build_parser() -> argparse.ArgumentParser:
         description="Evaluate retrieval models on local BEIR-format datasets.",
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
-    bench = subparsers.add_parser("benchmark", help="run BM25 over a dataset")
+    bench = subparsers.add_parser("benchmark", help="run a retriever over a dataset")
     bench.add_argument(
         "--dataset",
         required=True,
@@ -41,6 +42,18 @@ def build_parser() -> argparse.ArgumentParser:
         type=int,
         default=10,
         help="ranking cutoff for recall@k, ndcg@k and MRR (default: 10)",
+    )
+    bench.add_argument(
+        "--rerank",
+        choices=("lm",),
+        default=None,
+        help="rerank candidates with Dirichlet-smoothed query likelihood (default: off)",
+    )
+    bench.add_argument(
+        "--mu",
+        type=float,
+        default=DEFAULT_MU,
+        help=f"Dirichlet prior for --rerank lm (default: {DEFAULT_MU:g})",
     )
     bench.add_argument("--k1", type=float, default=1.5, help="BM25 term saturation (default: 1.5)")
     bench.add_argument("--b", type=float, default=0.75, help="BM25 length normalization (default: 0.75)")
@@ -75,6 +88,9 @@ def _run(args: argparse.Namespace) -> dict[str, Any]:
                 "rrf_k": DEFAULT_RRF_K,
                 "depth": DEFAULT_DEPTH,
             }
+    if args.rerank == "lm":
+        search = query_likelihood_rerank(search, dataset.corpus, mu=args.mu)
+        retriever["rerank"] = {"name": "lm", "mu": float(args.mu), "depth": DEFAULT_DEPTH}
     result = run_benchmark(dataset, search, k=args.k)
     return {
         "dataset": str(args.dataset),

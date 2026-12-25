@@ -4,7 +4,8 @@
 
 A small search evaluation engine. It scores retrieval runs with standard IR
 metrics on local BEIR-format datasets and ships a pure-Python Okapi BM25
-baseline plus TF-IDF and reciprocal rank fusion, so a benchmark result can be
+baseline plus TF-IDF, reciprocal rank fusion and a Dirichlet query-likelihood
+reranker, so a benchmark result can be
 reproduced with `pytest` and the CLI instead of relying on a hosted service.
 
 Everything here uses the Python standard library at runtime. There are no
@@ -21,6 +22,8 @@ network calls and no dataset downloads.
 - `retrievalbench.hybrid`: reciprocal rank fusion (`reciprocal_rank_fusion`) and
   `fused_search` to combine any retrievers that share the `search(query, k)`
   signature.
+- `retrievalbench.rerank`: `query_likelihood_rerank` wraps any retriever and
+  reranks its top candidates with a Dirichlet-smoothed query likelihood score.
 - `retrievalbench.data`: loader and validation for BEIR-style `corpus.jsonl`,
   `queries.jsonl`, and `qrels/test.tsv` files.
 - `retrievalbench.benchmark`: runs a search function over judged queries and
@@ -28,7 +31,8 @@ network calls and no dataset downloads.
 - `retrievalbench.cli`: `retrievalbench benchmark --dataset <dir>` prints a
   summary and can write the result as JSON.
 - `reports/build_report.py`: runs BM25, TF-IDF, and hybrid on a deterministic
-  synthetic collection and writes a self-contained leaderboard page to
+  synthetic collection, with and without the query-likelihood reranker, and
+  writes a self-contained leaderboard page to
   `docs/index.html` (documents, queries, recall@10, nDCG@10, MRR, latency,
   and index memory).
 
@@ -110,6 +114,17 @@ rank fusion: a document at 1-based rank `r` in one ranking gets `1 / (60 + r)`,
 scores from both rankings are summed, and ties break by document id. Each
 retriever is asked for the top 100 candidates by default before fusion.
 
+The query-likelihood reranker asks the base retriever for the top 100 candidates
+(or `k` if larger), rescores each candidate with
+`sum(qtf * log((tf + mu * p(term | collection)) / (doc_len + mu)))` where
+`p(term | collection)` is the term's share of all corpus tokens (`mu=2000` by
+default), and returns the top `k`. Terms absent from the corpus are skipped. It
+can only reorder documents the first stage already returned, so it cannot
+recover misses. Scores are negative log likelihoods; equal scores keep the
+first-stage order. `mu` is on the scale of document length, so on corpora with
+very short documents a smaller `mu` (for example 200) lets term frequencies
+matter more than the collection prior.
+
 ## Quickstart
 
 From a repository checkout, run the included demo:
@@ -158,7 +173,9 @@ wrote result.json
 `--k1` (0 to 100) and `--b` (0 to 1) change the BM25 parameters. The JSON file
 records the package version, retriever parameters, metrics, and latency summary.
 `--retriever bm25|tfidf|hybrid` selects the retriever (default `bm25`);
-`hybrid` fuses BM25 and TF-IDF.
+`hybrid` fuses BM25 and TF-IDF. `--rerank lm` adds the query-likelihood reranker
+on top of the selected retriever, with `--mu` (default 2000) as its Dirichlet
+prior.
 
 ## Leaderboard report
 
@@ -170,18 +187,28 @@ This rebuilds `docs/index.html`. The collection is synthetic (300 documents,
 40 queries, shared 60-word vocabulary, graded topic relevance), so the page is
 a pipeline sanity check rather than a public benchmark result. Index memory is
 the retained Python allocation reported by `tracemalloc`; latency is one timed
-call per query, same as the CLI.
+call per query, same as the CLI. The synthetic collection is short random
+documents, and there the reranker lowers recall@10 and nDCG@10 compared with
+BM25 alone; the report keeps those rows as an honest baseline.
 
 ## Library use
 
 ```python
-from retrievalbench import BM25Index, TfidfIndex, fused_search, load_beir, run_benchmark
+from retrievalbench import (
+    BM25Index,
+    TfidfIndex,
+    fused_search,
+    load_beir,
+    query_likelihood_rerank,
+    run_benchmark,
+)
 
 dataset = load_beir("path/to/dataset")
 bm25 = BM25Index(dataset.corpus, k1=1.5, b=0.75)
 tfidf = TfidfIndex(dataset.corpus)
 hybrid = fused_search([bm25.search, tfidf.search])
-result = run_benchmark(dataset, hybrid, k=10)
+reranked = query_likelihood_rerank(hybrid, dataset.corpus, mu=2000)
+result = run_benchmark(dataset, reranked, k=10)
 
 print(result["metrics"])
 print(result["latency_ms"])
@@ -198,16 +225,16 @@ pytest
 ```
 
 The suite covers metric formulas and validation, BM25 scoring and tie-breaking,
-TF-IDF scoring, reciprocal rank fusion, dataset parsing errors, benchmark
-aggregation, and the CLI.
+TF-IDF scoring, reciprocal rank fusion, query-likelihood reranking, dataset
+parsing errors, benchmark aggregation, and the CLI.
 
 ## Limitations
 
-- Only in-memory lexical retrievers (BM25 and TF-IDF) and reciprocal rank fusion
-  are included; there are no dense embeddings, ANN indexes, rerankers, or
-  learned fusion weights. Other retrievers can be scored through the Python API.
-  The corpus, postings, and rankings all live in memory, so this is meant for
-  small datasets.
+- Only in-memory lexical retrievers (BM25 and TF-IDF), reciprocal rank fusion
+  and the Dirichlet query-likelihood reranker are included; there are no dense
+  embeddings, ANN indexes, learned rerankers, or learned fusion weights. Other
+  retrievers can be scored through the Python API. The corpus, postings, and
+  rankings all live in memory, so this is meant for small datasets.
 - No stemming, stopword removal, or query expansion; tokens are lowercase
   Unicode words.
 - Latency is measured in-process in a single run, with no warm-up and no

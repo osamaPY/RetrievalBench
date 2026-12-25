@@ -5,6 +5,7 @@ from .bm25 import BM25Index, tokenize
 from .data import Dataset, load_beir
 from .hybrid import fused_search, reciprocal_rank_fusion
 from .metrics import evaluate_rankings, ndcg_at_k, recall_at_k, reciprocal_rank
+from .rerank import query_likelihood_rerank
 from .tfidf import TfidfIndex
 
 __version__ = "0.1.0"
@@ -18,6 +19,7 @@ __all__ = [
     "fused_search",
     "load_beir",
     "ndcg_at_k",
+    "query_likelihood_rerank",
     "recall_at_k",
     "reciprocal_rank",
     "reciprocal_rank_fusion",

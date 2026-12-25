@@ -22,7 +22,7 @@ def test_build_collection_is_deterministic_and_valid():
 def test_evaluate_and_render_report():
     dataset = build_collection(seed=11)
     rows = evaluate_retrievers(dataset, k=5)
-    assert [row["name"] for row in rows] == ["bm25", "tfidf", "hybrid"]
+    assert [row["name"] for row in rows] == ["bm25", "tfidf", "hybrid", "bm25+lm", "hybrid+lm"]
     for row in rows:
         assert 0.0 <= row["metrics"]["recall@5"] <= 1.0
         assert 0.0 <= row["metrics"]["ndcg@5"] <= 1.0
@@ -45,5 +45,5 @@ def test_committed_report_exists():
     page = report.read_text(encoding="utf-8")
     assert "RetrievalBench leaderboard" in page
     assert "synthetic" in page
-    for name in ("bm25", "tfidf", "hybrid"):
+    for name in ("bm25", "tfidf", "hybrid", "bm25+lm", "hybrid+lm"):
         assert f"<td>{name}</td>" in page
