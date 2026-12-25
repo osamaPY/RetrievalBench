@@ -1,5 +1,7 @@
 # RetrievalBench
 
+[Leaderboard report](https://osamapy.github.io/RetrievalBench/)
+
 A small search evaluation engine. It scores retrieval runs with standard IR
 metrics on local BEIR-format datasets and ships a pure-Python Okapi BM25
 baseline plus TF-IDF and reciprocal rank fusion, so a benchmark result can be
@@ -25,6 +27,10 @@ network calls and no dataset downloads.
   reports metrics plus median and p95 search latency.
 - `retrievalbench.cli`: `retrievalbench benchmark --dataset <dir>` prints a
   summary and can write the result as JSON.
+- `reports/build_report.py`: runs BM25, TF-IDF, and hybrid on a deterministic
+  synthetic collection and writes a self-contained leaderboard page to
+  `docs/index.html` (documents, queries, recall@10, nDCG@10, MRR, latency,
+  and index memory).
 
 ## Install
 
@@ -153,6 +159,18 @@ wrote result.json
 records the package version, retriever parameters, metrics, and latency summary.
 `--retriever bm25|tfidf|hybrid` selects the retriever (default `bm25`);
 `hybrid` fuses BM25 and TF-IDF.
+
+## Leaderboard report
+
+```powershell
+python reports/build_report.py
+```
+
+This rebuilds `docs/index.html`. The collection is synthetic (300 documents,
+40 queries, shared 60-word vocabulary, graded topic relevance), so the page is
+a pipeline sanity check rather than a public benchmark result. Index memory is
+the retained Python allocation reported by `tracemalloc`; latency is one timed
+call per query, same as the CLI.
 
 ## Library use
 
