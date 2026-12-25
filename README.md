@@ -35,9 +35,9 @@ network calls and no dataset downloads.
 - `retrievalbench.cli`: `retrievalbench benchmark --dataset <dir>` prints a
   summary and can write the result as JSON; `--retriever bm25|tfidf|hybrid|dense`
   picks the retriever.
-- `reports/build_report.py`: runs BM25, TF-IDF, and hybrid on a deterministic
-  synthetic collection, with and without the query-likelihood reranker, and
-  writes a self-contained leaderboard page to
+- `reports/build_report.py`: runs BM25, TF-IDF, hybrid, and dense (random
+  projection vectors) on a deterministic synthetic collection, with and without
+  the query-likelihood reranker, and writes a self-contained leaderboard page to
   `docs/index.html` (documents, queries, recall@10, nDCG@10, MRR, latency,
   and index memory).
 
@@ -219,9 +219,11 @@ This rebuilds `docs/index.html`. The collection is synthetic (300 documents,
 40 queries, shared 60-word vocabulary, graded topic relevance), so the page is
 a pipeline sanity check rather than a public benchmark result. Index memory is
 the retained Python allocation reported by `tracemalloc`; latency is one timed
-call per query, same as the CLI. The synthetic collection is short random
-documents, and there the reranker lowers recall@10 and nDCG@10 compared with
-BM25 alone; the report keeps those rows as an honest baseline.
+call per query, same as the CLI. Dense vectors are deterministic 32-dimensional
+random projections of bag-of-words token counts, standing in for a learned
+embedding model on the synthetic collection. The synthetic collection is short
+random documents, and there the reranker lowers recall@10 and nDCG@10 compared
+with BM25 alone; the report keeps those rows as an honest baseline.
 
 ## Library use
 
