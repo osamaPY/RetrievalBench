@@ -1,0 +1,180 @@
+# RetrievalBench
+
+A small search evaluation engine. It scores retrieval runs with standard IR
+metrics on local BEIR-format datasets and ships a pure-Python Okapi BM25
+baseline, so a benchmark result can be reproduced with `pytest` and the CLI
+instead of relying on a hosted service.
+
+Everything here uses the Python standard library at runtime. There are no
+network calls and no dataset downloads.
+
+## What is included
+
+- `retrievalbench.metrics`: Recall@k, graded nDCG@k, MRR (mean reciprocal rank),
+  and `evaluate_rankings` to average them over judged queries.
+- `retrievalbench.bm25`: in-memory BM25 index with configurable `k1` and `b`,
+  lowercase Unicode tokenization, and deterministic tie-breaking by document id.
+- `retrievalbench.data`: loader and validation for BEIR-style `corpus.jsonl`,
+  `queries.jsonl`, and `qrels/test.tsv` files.
+- `retrievalbench.benchmark`: runs a search function over judged queries and
+  reports metrics plus median and p95 search latency.
+- `retrievalbench.cli`: `retrievalbench benchmark --dataset <dir>` prints a
+  summary and can write the result as JSON.
+
+## Install
+
+Requires Python 3.10+.
+
+Install the tagged release from GitHub:
+
+```powershell
+pip install "retrievalbench @ git+https://github.com/osamaPY/RetrievalBench.git@v0.1.0"
+```
+
+For development:
+
+```powershell
+python -m venv .venv
+.venv\Scripts\Activate.ps1
+pip install -e ".[dev]"
+```
+
+## Dataset format
+
+Point `--dataset` at a directory with this layout:
+
+```text
+my-dataset/
+  corpus.jsonl      {"_id": "d1", "title": "optional", "text": "..."}
+  queries.jsonl     {"_id": "q1", "text": "..."}
+  qrels/
+    test.tsv        query-id<TAB>corpus-id<TAB>score
+```
+
+Rules the loader enforces:
+
+- Document and query ids must be unique non-empty strings without surrounding
+  whitespace.
+- A document must have a string `text` field; an optional `title` is prepended
+  as `"<title> <text>"`. The combined title and text must be non-empty.
+- Relevance scores are integers from 0 to 100. Duplicate `(query, document)`
+  judgements are rejected.
+- Qrels ids must exist in the loaded corpus and queries.
+- Queries with at least one positive judgement are evaluated; zero-score rows
+  are accepted and ignored, and queries without qrels are not scored.
+  `evaluate_rankings` and `run_benchmark` follow the same rule.
+
+## Metrics
+
+For a query ranking `ranked` and relevance grades `rel`:
+
+- **Recall@k**: fraction of relevant documents (`rel > 0`) found in the first
+  `k` results.
+- **nDCG@k**: `sum((2^rel - 1) / log2(rank + 1))` over the top `k`, divided by
+  the score of the ideal ordering of the query's positive grades at cutoff `k`.
+- **MRR**: mean over queries of `1 / rank` for the first relevant document in
+  the returned list, or `0` if none was returned. The CLI and `run_benchmark`
+  pass the top `k` results, so this is MRR@k; standalone metric functions use
+  whatever ranking you give them.
+- **Latency**: wall-clock time around one `search(query, k)` call per query.
+  Results are materialized inside the timed window. The summary reports the
+  median and a nearest-rank p95 in milliseconds.
+
+The nDCG here uses exponential gains (`2**rel - 1`). That is a valid variant,
+but it is not the linear-gain `ndcg_cut` convention used by `trec_eval` /
+`pytrec_eval` in BEIR reports, so graded qrels will not produce identical
+numbers.
+
+The benchmarking run uses a single indexing pass, no warm-up, and one timed
+call per query. Treat the latency numbers as a smoke check, not a controlled
+performance comparison.
+
+BM25 uses `log(1 + (N - df + 0.5) / (df + 0.5))` for IDF and
+`qtf * idf * tf * (k1 + 1) / (tf + k1 * (1 - b + b * dl / avgdl))` per query
+term, with defaults `k1=1.5` and `b=0.75`.
+
+## Quickstart
+
+From a repository checkout, run the included demo:
+
+```powershell
+python examples/demo.py
+```
+
+The demo loads `examples/tiny`, a six-document dataset with four queries, and
+scores BM25 at `k=3`. Three queries have exact lexical matches; the fourth
+("renewable energy") shares no tokens with the judged documents, so BM25
+returns nothing for it. On my machine it prints (latency varies by run):
+
+```text
+documents: 6, evaluated queries: 4, k: 3
+recall@3: 0.7500
+ndcg@3: 0.7500
+mrr: 0.7500
+latency ms: median 0.012, p95 0.018
+```
+
+Run the CLI on your own dataset:
+
+```powershell
+retrievalbench benchmark --dataset path\to\dataset --k 10 --json result.json
+```
+
+The same command works without installing the console script:
+
+```powershell
+python -m retrievalbench benchmark --dataset examples\tiny --k 3 --json result.json
+```
+
+Example output:
+
+```text
+dataset: examples\tiny
+documents: 6, evaluated queries: 4, k: 3
+recall@3: 0.7500
+ndcg@3: 0.7500
+mrr: 0.7500
+latency ms: median 0.008, p95 0.013
+wrote result.json
+```
+
+`--k1` (0 to 100) and `--b` (0 to 1) change the BM25 parameters. The JSON file
+records the package version, BM25 parameters, metrics, and latency summary.
+
+## Library use
+
+```python
+from retrievalbench import BM25Index, load_beir, run_benchmark
+
+dataset = load_beir("path/to/dataset")
+index = BM25Index(dataset.corpus, k1=1.5, b=0.75)
+result = run_benchmark(dataset, index.search, k=10)
+
+print(result["metrics"])
+print(result["latency_ms"])
+```
+
+`run_benchmark` accepts any callable with the signature
+`search(query: str, k: int) -> sequence[(doc_id, score)]`, so a different
+retriever can be scored without changing the metrics or data code.
+
+## Tests
+
+```powershell
+pytest
+```
+
+The suite covers metric formulas and validation, BM25 scoring and tie-breaking,
+dataset parsing errors, benchmark aggregation, and the CLI.
+
+## Limitations
+
+- Only an in-memory BM25 baseline is included; other retrievers can be scored
+  through the Python API. The corpus, postings, and rankings all live in
+  memory, so this is meant for small datasets.
+- No stemming, stopword removal, or query expansion; tokens are lowercase
+  Unicode words.
+- Latency is measured in-process in a single run, with no warm-up and no
+  repeated trials.
+- The demo dataset is a tiny hand-written fixture for checking the pipeline,
+  not a public benchmark result.
