@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import gc
 import html
+import math
 import random
 import tracemalloc
 from collections.abc import Callable, Mapping, Sequence
@@ -13,10 +14,12 @@ from typing import Any, TypedDict
 from retrievalbench import (
     BM25Index,
     Dataset,
+    DenseIndex,
     TfidfIndex,
     fused_search,
     query_likelihood_rerank,
     run_benchmark,
+    tokenize,
 )
 
 SEED = 2026
@@ -26,6 +29,7 @@ VOCAB_SIZE = 60
 TOPIC_WORDS = 8
 DOCS_PER_TOPIC = 30
 QUERIES_PER_TOPIC = 4
+DENSE_DIM = 32
 DEFAULT_OUTPUT = Path(__file__).resolve().parent.parent / "docs" / "index.html"
 
 
@@ -82,6 +86,30 @@ def build_collection(seed: int = SEED) -> Dataset:
     return Dataset(corpus=corpus, queries=queries, qrels=qrels)
 
 
+def build_dense_vectors(
+    dataset: Dataset, seed: int = SEED, dimension: int = DENSE_DIM
+) -> tuple[dict[str, tuple[float, ...]], dict[str, tuple[float, ...]]]:
+    """Random-project token counts into dense vectors for a synthetic demo."""
+    tokens = sorted(
+        {token for text in dataset.corpus.values() for token in tokenize(text)}
+        | {token for text in dataset.queries.values() for token in tokenize(text)}
+    )
+    rng = random.Random(seed)
+    token_vectors = {
+        token: tuple(rng.gauss(0.0, 1.0) for _ in range(dimension)) for token in tokens
+    }
+
+    def embed(text: str) -> tuple[float, ...]:
+        words = tokenize(text)
+        return tuple(
+            math.fsum(token_vectors[word][axis] for word in words) for axis in range(dimension)
+        )
+
+    doc_vectors = {doc_id: embed(text) for doc_id, text in dataset.corpus.items()}
+    query_vectors = {text: embed(text) for text in dataset.queries.values()}
+    return doc_vectors, query_vectors
+
+
 def measure_memory(build: Callable[[], Any]) -> tuple[Any, int]:
     """Return the built object and the Python memory it retains, in bytes."""
     gc.collect()
@@ -94,7 +122,10 @@ def measure_memory(build: Callable[[], Any]) -> tuple[Any, int]:
     return built, current
 
 
-def _builders() -> tuple[tuple[str, Callable[[Mapping[str, str]], Any]], ...]:
+def _builders(
+    doc_vectors: Mapping[str, Sequence[float]],
+    query_vectors: Mapping[str, Sequence[float]],
+) -> tuple[tuple[str, Callable[[Mapping[str, str]], Any]], ...]:
     def bm25(corpus: Mapping[str, str]) -> Any:
         return BM25Index(corpus).search
 
@@ -111,18 +142,32 @@ def _builders() -> tuple[tuple[str, Callable[[Mapping[str, str]], Any]], ...]:
         fused = fused_search([BM25Index(corpus).search, TfidfIndex(corpus).search])
         return query_likelihood_rerank(fused, corpus)
 
+    def dense(corpus: Mapping[str, str]) -> Any:
+        index = DenseIndex(doc_vectors)
+
+        def search(query: str, k: int = 10) -> Any:
+            return index.search(query_vectors[query], k)
+
+        return search
+
+    def dense_lm(corpus: Mapping[str, str]) -> Any:
+        return query_likelihood_rerank(dense(corpus), corpus)
+
     return (
         ("bm25", bm25),
         ("tfidf", tfidf),
         ("hybrid", hybrid),
+        ("dense", dense),
         ("bm25+lm", bm25_lm),
         ("hybrid+lm", hybrid_lm),
+        ("dense+lm", dense_lm),
     )
 
 
 def evaluate_retrievers(dataset: Dataset, k: int = K) -> list[Row]:
+    doc_vectors, query_vectors = build_dense_vectors(dataset)
     rows: list[Row] = []
-    for name, build in _builders():
+    for name, build in _builders(doc_vectors, query_vectors):
         search, memory_bytes = measure_memory(lambda build=build: build(dataset.corpus))
         result = run_benchmark(dataset, search, k=k)
         rows.append(
@@ -194,7 +239,10 @@ topics can still match query terms.</p>
 <h2>Method</h2>
 <ul>
 <li>BM25 uses k1=1.5 and b=0.75. TF-IDF uses smoothed idf and cosine similarity.
-Hybrid fuses both rankings with reciprocal rank fusion (rrf_k=60, depth=100).</li>
+Hybrid fuses both rankings with reciprocal rank fusion (rrf_k=60, depth=100).
+Dense uses exact cosine similarity over {DENSE_DIM}-dimensional random projections of
+bag-of-words vectors, seeded with {SEED}; it stands in for a learned embedding model
+on this synthetic collection.</li>
 <li>Rows ending in <code>+lm</code> rerank the top 100 candidates of the base
 retriever with Dirichlet-smoothed query likelihood (mu=2000) and return the top
 {k}. The reranker scores each candidate independently, so it can reorder the cut

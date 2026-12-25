@@ -33,16 +33,21 @@ topics can still match query terms.</p>
 </thead>
 <tbody>
 <tr><td>bm25</td><td>0.2324</td><td>0.8784</td><td>0.9875</td><td>0.081</td><td>0.121</td><td>324.7</td></tr>
-<tr><td>tfidf</td><td>0.2216</td><td>0.8338</td><td>0.9583</td><td>0.201</td><td>0.239</td><td>470.0</td></tr>
-<tr><td>hybrid</td><td>0.2300</td><td>0.8725</td><td>0.9875</td><td>0.528</td><td>0.626</td><td>772.2</td></tr>
-<tr><td>bm25+lm</td><td>0.2247</td><td>0.8441</td><td>0.9542</td><td>0.305</td><td>0.373</td><td>678.9</td></tr>
-<tr><td>hybrid+lm</td><td>0.2240</td><td>0.8423</td><td>0.9542</td><td>0.734</td><td>0.870</td><td>1129.9</td></tr>
+<tr><td>tfidf</td><td>0.2216</td><td>0.8338</td><td>0.9583</td><td>0.186</td><td>0.219</td><td>470.0</td></tr>
+<tr><td>hybrid</td><td>0.2300</td><td>0.8725</td><td>0.9875</td><td>0.535</td><td>0.614</td><td>772.2</td></tr>
+<tr><td>dense</td><td>0.1887</td><td>0.7046</td><td>0.8738</td><td>0.801</td><td>0.841</td><td>347.7</td></tr>
+<tr><td>bm25+lm</td><td>0.2247</td><td>0.8441</td><td>0.9542</td><td>0.303</td><td>0.365</td><td>678.9</td></tr>
+<tr><td>hybrid+lm</td><td>0.2240</td><td>0.8423</td><td>0.9542</td><td>0.760</td><td>0.868</td><td>1129.9</td></tr>
+<tr><td>dense+lm</td><td>0.2260</td><td>0.8476</td><td>0.9542</td><td>1.040</td><td>1.066</td><td>705.8</td></tr>
 </tbody>
 </table>
 <h2>Method</h2>
 <ul>
 <li>BM25 uses k1=1.5 and b=0.75. TF-IDF uses smoothed idf and cosine similarity.
-Hybrid fuses both rankings with reciprocal rank fusion (rrf_k=60, depth=100).</li>
+Hybrid fuses both rankings with reciprocal rank fusion (rrf_k=60, depth=100).
+Dense uses exact cosine similarity over 32-dimensional random projections of
+bag-of-words vectors, seeded with 2026; it stands in for a learned embedding model
+on this synthetic collection.</li>
 <li>Rows ending in <code>+lm</code> rerank the top 100 candidates of the base
 retriever with Dirichlet-smoothed query likelihood (mu=2000) and return the top
 10. The reranker scores each candidate independently, so it can reorder the cut
