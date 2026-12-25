@@ -13,6 +13,7 @@ from . import __version__
 from .benchmark import run_benchmark
 from .bm25 import BM25Index
 from .data import load_beir
+from .dense import DenseIndex, load_embeddings
 from .hybrid import DEFAULT_DEPTH, DEFAULT_RRF_K, fused_search
 from .rerank import DEFAULT_MU, query_likelihood_rerank
 from .tfidf import TfidfIndex
@@ -33,9 +34,21 @@ def build_parser() -> argparse.ArgumentParser:
     )
     bench.add_argument(
         "--retriever",
-        choices=("bm25", "tfidf", "hybrid"),
+        choices=("bm25", "tfidf", "hybrid", "dense"),
         default="bm25",
-        help="retriever to evaluate: bm25, tfidf, or rrf fusion of both (default: bm25)",
+        help="retriever to evaluate: bm25, tfidf, rrf fusion of both, or dense (default: bm25)",
+    )
+    bench.add_argument(
+        "--corpus-embeddings",
+        type=Path,
+        default=None,
+        help="JSONL document vectors for --retriever dense",
+    )
+    bench.add_argument(
+        "--query-embeddings",
+        type=Path,
+        default=None,
+        help="JSONL query vectors for --retriever dense",
     )
     bench.add_argument(
         "--k",
@@ -67,11 +80,64 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _check_embedding_ids(
+    vectors: dict[str, tuple[float, ...]], expected: Sequence[str], kind: str
+) -> None:
+    missing = sorted(set(expected) - set(vectors))
+    extra = sorted(set(vectors) - set(expected))
+    if missing:
+        raise ValueError(f"{kind} embeddings are missing ids {missing}")
+    if extra:
+        raise ValueError(f"{kind} embeddings contain unknown ids {extra}")
+
+
+def _dense_search(
+    index: DenseIndex,
+    query_vectors: dict[str, tuple[float, ...]],
+    queries: dict[str, str],
+):
+    by_text: dict[str, tuple[float, ...]] = {}
+    for query_id, text in queries.items():
+        vector = query_vectors[query_id]
+        previous = by_text.get(text)
+        if previous is not None and previous != vector:
+            raise ValueError(f"duplicate query text {text!r} has different embeddings")
+        by_text[text] = vector
+
+    def search(query: str, k: int = 10) -> list[tuple[str, float]]:
+        vector = by_text.get(query)
+        if vector is None:
+            raise ValueError(f"no query embedding for text {query!r}")
+        return index.search(vector, k)
+
+    return search
+
+
 def _run(args: argparse.Namespace) -> dict[str, Any]:
+    dense = args.retriever == "dense"
+    if dense and (args.corpus_embeddings is None or args.query_embeddings is None):
+        raise ValueError(
+            "--retriever dense requires --corpus-embeddings and --query-embeddings"
+        )
+    if not dense and (args.corpus_embeddings is not None or args.query_embeddings is not None):
+        raise ValueError("--corpus-embeddings and --query-embeddings require --retriever dense")
     dataset = load_beir(args.dataset)
     if args.retriever == "tfidf":
         search = TfidfIndex(dataset.corpus).search
         retriever: dict[str, Any] = {"name": "tfidf"}
+    elif args.retriever == "dense":
+        doc_vectors = load_embeddings(args.corpus_embeddings)
+        query_vectors = load_embeddings(args.query_embeddings)
+        _check_embedding_ids(doc_vectors, list(dataset.corpus), "corpus")
+        _check_embedding_ids(query_vectors, list(dataset.queries), "query")
+        index = DenseIndex(doc_vectors)
+        search = _dense_search(index, query_vectors, dataset.queries)
+        retriever = {
+            "name": "dense",
+            "dimension": index.dimension,
+            "corpus_embeddings": str(args.corpus_embeddings),
+            "query_embeddings": str(args.query_embeddings),
+        }
     else:
         bm25 = BM25Index(dataset.corpus, k1=args.k1, b=args.b)
         if args.retriever == "bm25":
@@ -101,25 +167,29 @@ def _run(args: argparse.Namespace) -> dict[str, Any]:
     }
 
 
-def _check_output_path(output: Path, dataset_dir: Path) -> None:
+def _check_output_path(output: Path, inputs: Sequence[Path]) -> None:
     resolved = output.resolve()
-    inputs = (
-        dataset_dir / "corpus.jsonl",
-        dataset_dir / "queries.jsonl",
-        dataset_dir / "qrels" / "test.tsv",
-    )
     same = any(resolved == path.resolve() for path in inputs)
     if output.exists():
         same = same or any(path.exists() and output.samefile(path) for path in inputs)
     if same:
-        raise ValueError("--json path must not overwrite a dataset file")
+        raise ValueError("--json path must not overwrite an input file")
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
         if args.json_path is not None:
-            _check_output_path(args.json_path, args.dataset)
+            inputs = [
+                args.dataset / "corpus.jsonl",
+                args.dataset / "queries.jsonl",
+                args.dataset / "qrels" / "test.tsv",
+            ]
+            if args.corpus_embeddings is not None:
+                inputs.append(args.corpus_embeddings)
+            if args.query_embeddings is not None:
+                inputs.append(args.query_embeddings)
+            _check_output_path(args.json_path, inputs)
         payload = _run(args)
         if args.json_path is not None:
             text = json.dumps(payload, indent=2, sort_keys=True) + "\n"

@@ -167,9 +167,179 @@ def test_hybrid_retriever_json(tiny_dataset_dir, capsys):
 
 def test_unknown_retriever_is_rejected(tiny_dataset_dir, capsys):
     with pytest.raises(SystemExit) as excinfo:
-        main(["benchmark", "--dataset", str(tiny_dataset_dir), "--retriever", "dense"])
+        main(["benchmark", "--dataset", str(tiny_dataset_dir), "--retriever", "ann"])
     assert excinfo.value.code == 2
     assert "invalid choice" in capsys.readouterr().err
+
+
+def write_vectors(path, vectors):
+    lines = [
+        json.dumps({"_id": doc_id, "vector": vector}) for doc_id, vector in vectors.items()
+    ]
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return path
+
+
+def tiny_dense_vectors(tmp_path):
+    corpus = write_vectors(
+        tmp_path / "corpus_vectors.jsonl",
+        {"d1": [1.0, 0.0], "d2": [1.0, 0.0], "d3": [0.0, 1.0], "d4": [0.0, 1.0]},
+    )
+    queries = write_vectors(
+        tmp_path / "query_vectors.jsonl",
+        {"q1": [1.0, 0.0], "q2": [0.0, 1.0], "q3": [0.0, 1.0], "q4": [0.0, 1.0]},
+    )
+    return corpus, queries
+
+
+def test_dense_retriever_json(tmp_path, tiny_dataset_dir, capsys):
+    corpus_vectors, query_vectors = tiny_dense_vectors(tmp_path)
+    output = tmp_path / "dense.json"
+    code = main(
+        [
+            "benchmark",
+            "--dataset",
+            str(tiny_dataset_dir),
+            "--retriever",
+            "dense",
+            "--corpus-embeddings",
+            str(corpus_vectors),
+            "--query-embeddings",
+            str(query_vectors),
+            "--k",
+            "2",
+            "--json",
+            str(output),
+        ]
+    )
+    assert code == 0
+    out = capsys.readouterr().out
+    assert "recall@2: 1.0000" in out
+    assert "mrr: 1.0000" in out
+    payload = json.loads(output.read_text(encoding="utf-8"))
+    assert payload["retriever"] == {
+        "name": "dense",
+        "dimension": 2,
+        "corpus_embeddings": str(corpus_vectors),
+        "query_embeddings": str(query_vectors),
+    }
+    assert payload["metrics"]["recall@2"] == pytest.approx(1.0)
+    assert payload["metrics"]["mrr"] == pytest.approx(1.0)
+
+
+def test_dense_requires_embedding_flags(tiny_dataset_dir, capsys):
+    code = main(["benchmark", "--dataset", str(tiny_dataset_dir), "--retriever", "dense"])
+    assert code == 1
+    assert "requires --corpus-embeddings and --query-embeddings" in capsys.readouterr().err
+    code = main(
+        [
+            "benchmark",
+            "--dataset",
+            str(tiny_dataset_dir),
+            "--corpus-embeddings",
+            "unused.jsonl",
+        ]
+    )
+    assert code == 1
+    assert "require --retriever dense" in capsys.readouterr().err
+
+
+def test_dense_rejects_mismatched_embedding_ids(tmp_path, tiny_dataset_dir, capsys):
+    corpus_vectors = write_vectors(
+        tmp_path / "corpus_vectors.jsonl",
+        {"d1": [1.0, 0.0], "d2": [1.0, 0.0], "d3": [0.0, 1.0]},
+    )
+    query_vectors = write_vectors(
+        tmp_path / "query_vectors.jsonl",
+        {"q1": [1.0, 0.0], "q2": [0.0, 1.0], "q3": [0.0, 1.0], "q4": [0.0, 1.0], "q9": [1.0, 0.0]},
+    )
+    code = main(
+        [
+            "benchmark",
+            "--dataset",
+            str(tiny_dataset_dir),
+            "--retriever",
+            "dense",
+            "--corpus-embeddings",
+            str(corpus_vectors),
+            "--query-embeddings",
+            str(query_vectors),
+        ]
+    )
+    assert code == 1
+    assert "missing ids ['d4']" in capsys.readouterr().err
+    corpus_vectors = write_vectors(
+        tmp_path / "corpus_vectors.jsonl",
+        {"d1": [1.0, 0.0], "d2": [1.0, 0.0], "d3": [0.0, 1.0], "d4": [0.0, 1.0]},
+    )
+    code = main(
+        [
+            "benchmark",
+            "--dataset",
+            str(tiny_dataset_dir),
+            "--retriever",
+            "dense",
+            "--corpus-embeddings",
+            str(corpus_vectors),
+            "--query-embeddings",
+            str(query_vectors),
+        ]
+    )
+    assert code == 1
+    assert "unknown ids ['q9']" in capsys.readouterr().err
+
+
+def test_dense_rejects_conflicting_duplicate_query_text(tmp_path, write_dataset, capsys):
+    root = write_dataset(
+        tmp_path / "dup_queries",
+        corpus=[{"_id": "d1", "text": "alpha"}, {"_id": "d2", "text": "beta"}],
+        queries=[{"_id": "q1", "text": "same"}, {"_id": "q2", "text": "same"}],
+        qrels_rows=[("q1", "d1", 1), ("q2", "d2", 1)],
+    )
+    corpus_vectors = write_vectors(
+        tmp_path / "corpus_vectors.jsonl", {"d1": [1.0, 0.0], "d2": [0.0, 1.0]}
+    )
+    query_vectors = write_vectors(
+        tmp_path / "query_vectors.jsonl", {"q1": [1.0, 0.0], "q2": [0.0, 1.0]}
+    )
+    code = main(
+        [
+            "benchmark",
+            "--dataset",
+            str(root),
+            "--retriever",
+            "dense",
+            "--corpus-embeddings",
+            str(corpus_vectors),
+            "--query-embeddings",
+            str(query_vectors),
+        ]
+    )
+    assert code == 1
+    assert "duplicate query text" in capsys.readouterr().err
+
+
+def test_json_path_cannot_overwrite_embeddings(tmp_path, tiny_dataset_dir, capsys):
+    corpus_vectors, query_vectors = tiny_dense_vectors(tmp_path)
+    original = corpus_vectors.read_bytes()
+    code = main(
+        [
+            "benchmark",
+            "--dataset",
+            str(tiny_dataset_dir),
+            "--retriever",
+            "dense",
+            "--corpus-embeddings",
+            str(corpus_vectors),
+            "--query-embeddings",
+            str(query_vectors),
+            "--json",
+            str(corpus_vectors),
+        ]
+    )
+    assert code == 1
+    assert "must not overwrite" in capsys.readouterr().err
+    assert corpus_vectors.read_bytes() == original
 
 
 def test_lm_rerank_json(tiny_dataset_dir, capsys):
