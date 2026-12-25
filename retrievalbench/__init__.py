@@ -3,7 +3,7 @@
 from .benchmark import run_benchmark
 from .bm25 import BM25Index, tokenize
 from .data import Dataset, load_beir
-from .dense import DenseIndex, load_embeddings
+from .dense import DenseIndex, IvfIndex, load_embeddings
 from .hybrid import fused_search, reciprocal_rank_fusion
 from .metrics import evaluate_rankings, ndcg_at_k, recall_at_k, reciprocal_rank
 from .rerank import query_likelihood_rerank
@@ -15,6 +15,7 @@ __all__ = [
     "BM25Index",
     "Dataset",
     "DenseIndex",
+    "IvfIndex",
     "TfidfIndex",
     "__version__",
     "evaluate_rankings",

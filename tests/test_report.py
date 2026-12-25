@@ -45,6 +45,7 @@ def test_evaluate_and_render_report():
         "tfidf",
         "hybrid",
         "dense",
+        "ivf",
         "bm25+lm",
         "hybrid+lm",
         "dense+lm",
@@ -71,5 +72,14 @@ def test_committed_report_exists():
     page = report.read_text(encoding="utf-8")
     assert "RetrievalBench leaderboard" in page
     assert "synthetic" in page
-    for name in ("bm25", "tfidf", "hybrid", "dense", "bm25+lm", "hybrid+lm", "dense+lm"):
+    for name in (
+        "bm25",
+        "tfidf",
+        "hybrid",
+        "dense",
+        "ivf",
+        "bm25+lm",
+        "hybrid+lm",
+        "dense+lm",
+    ):
         assert f"<td>{name}</td>" in page

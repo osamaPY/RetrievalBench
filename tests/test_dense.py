@@ -3,7 +3,7 @@ import math
 
 import pytest
 
-from retrievalbench import DenseIndex, Dataset, run_benchmark
+from retrievalbench import DenseIndex, Dataset, IvfIndex, run_benchmark
 from retrievalbench.dense import load_embeddings
 
 
@@ -141,4 +141,106 @@ def test_benchmark_with_dense_search():
     result = run_benchmark(dataset, lambda query, k: index.search(query_vectors[query], k), k=2)
     assert result["metrics"]["recall@2"] == 1.0
     assert result["metrics"]["ndcg@2"] == 1.0
+    assert result["metrics"]["mrr"] == 1.0
+
+
+def test_ivf_matches_exact_search_when_probing_all_lists():
+    vectors = {
+        "d1": [1.0, 2.0, 0.0],
+        "d2": [-1.0, 0.5, 1.0],
+        "d3": [0.0, -2.0, 0.25],
+        "d4": [2.0, 0.0, -1.0],
+        "d5": [0.0, 0.0, 0.0],
+    }
+    exact = DenseIndex(vectors)
+    approximate = IvfIndex(vectors, nlist=3, nprobe=3)
+    assert approximate.nlist == 3
+    for query in ([1.0, 0.0, 0.0], [-1.0, 1.0, 0.5], [0.0, 1.0, 0.0]):
+        for k in (1, 3, 5):
+            assert approximate.search(query, k=k) == exact.search(query, k=k)
+
+
+def test_ivf_probes_only_the_nearest_lists():
+    vectors = {
+        "d0": [1.0, 0.0, 0.0],
+        "d1": [0.0, 1.0, 0.0],
+        "d2": [0.0, 0.0, 1.0],
+        "d3": [0.0, 0.0, -1.0],
+    }
+    index = IvfIndex(vectors, nlist=4, nprobe=1, seed=3)
+    assert index.nlist == 4
+    results = index.search([1.0, 0.0, 0.0], k=4)
+    assert results == [("d0", pytest.approx(1.0))]
+    full = IvfIndex(vectors, nlist=4, nprobe=4, seed=3)
+    assert [doc_id for doc_id, _ in full.search([1.0, 0.0, 0.0], k=4)] == [
+        "d0",
+        "d1",
+        "d2",
+        "d3",
+    ]
+
+
+def test_ivf_is_deterministic():
+    vectors = {f"d{index}": [float(index % 3), float(index % 5), float(index % 7)] for index in range(1, 13)}
+    first = IvfIndex(vectors, nlist=3, nprobe=2, seed=5)
+    second = IvfIndex(vectors, nlist=3, nprobe=2, seed=5)
+    for query in ([1.0, 0.0, 0.5], [0.0, 2.0, -1.0]):
+        assert first.search(query, k=5) == second.search(query, k=5)
+
+
+def test_ivf_handles_small_and_zero_vector_corpora():
+    tiny = IvfIndex({"d_b": [1.0, 0.0], "d_a": [1.0, 0.0]}, nlist=8, nprobe=2)
+    assert tiny.nlist == 2
+    assert tiny.search([1.0, 0.0], k=2) == [
+        ("d_a", pytest.approx(1.0)),
+        ("d_b", pytest.approx(1.0)),
+    ]
+    zeros = IvfIndex({"d1": [0.0, 0.0], "d2": [0.0, 0.0]}, nlist=4, nprobe=1)
+    assert zeros.nlist == 1
+    assert zeros.search([1.0, 0.0], k=2) == [
+        ("d1", pytest.approx(0.0)),
+        ("d2", pytest.approx(0.0)),
+    ]
+    assert zeros.search([0.0, 0.0], k=2) == []
+
+
+def test_invalid_ivf_input_is_rejected():
+    vectors = {"d1": [1.0, 0.0], "d2": [0.0, 1.0]}
+    with pytest.raises(ValueError):
+        IvfIndex(vectors, nlist=0)
+    with pytest.raises(TypeError):
+        IvfIndex(vectors, nlist=True)
+    with pytest.raises(ValueError):
+        IvfIndex(vectors, nprobe=0)
+    with pytest.raises(ValueError):
+        IvfIndex(vectors, nlist=2, nprobe=3)
+    with pytest.raises(TypeError):
+        IvfIndex(vectors, seed=True)
+    with pytest.raises(TypeError):
+        IvfIndex(vectors, seed=1.5)
+    with pytest.raises(ValueError):
+        IvfIndex({"d1": [1.0], "d2": [1.0, 2.0]})
+    index = IvfIndex(vectors, nlist=2, nprobe=1)
+    with pytest.raises(ValueError):
+        index.search([1.0, 0.0], k=0)
+    with pytest.raises(ValueError):
+        index.search([1.0])
+    with pytest.raises(ValueError):
+        index.search([math.nan, 0.0])
+
+
+def test_benchmark_with_ivf_search():
+    dataset = Dataset(
+        corpus={"d1": "a", "d2": "b", "d3": "c"},
+        queries={"q1": "first", "q2": "second"},
+        qrels={"q1": {"d1": 1}, "q2": {"d3": 1}},
+    )
+    index = IvfIndex(
+        {"d1": [1.0, 0.0], "d2": [0.0, 1.0], "d3": [-1.0, 0.0]}, nlist=3, nprobe=3
+    )
+    query_vectors = {"first": [1.0, 0.0], "second": [-1.0, 0.0]}
+    result = run_benchmark(
+        dataset, lambda query, k: index.search(query_vectors[query], k), k=2
+    )
+    assert result["metrics"]["recall@2"] == 1.0
     assert result["metrics"]["mrr"] == 1.0

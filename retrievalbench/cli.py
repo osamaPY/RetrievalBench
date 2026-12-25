@@ -13,7 +13,7 @@ from . import __version__
 from .benchmark import run_benchmark
 from .bm25 import BM25Index
 from .data import load_beir
-from .dense import DenseIndex, load_embeddings
+from .dense import DenseIndex, IvfIndex, load_embeddings
 from .hybrid import DEFAULT_DEPTH, DEFAULT_RRF_K, fused_search
 from .rerank import DEFAULT_MU, query_likelihood_rerank
 from .tfidf import TfidfIndex
@@ -34,21 +34,36 @@ def build_parser() -> argparse.ArgumentParser:
     )
     bench.add_argument(
         "--retriever",
-        choices=("bm25", "tfidf", "hybrid", "dense"),
+        choices=("bm25", "tfidf", "hybrid", "dense", "ivf"),
         default="bm25",
-        help="retriever to evaluate: bm25, tfidf, rrf fusion of both, or dense (default: bm25)",
+        help=(
+            "retriever to evaluate: bm25, tfidf, rrf fusion of both, exact dense "
+            "cosine, or ivf approximate dense search (default: bm25)"
+        ),
     )
     bench.add_argument(
         "--corpus-embeddings",
         type=Path,
         default=None,
-        help="JSONL document vectors for --retriever dense",
+        help="JSONL document vectors for --retriever dense or ivf",
     )
     bench.add_argument(
         "--query-embeddings",
         type=Path,
         default=None,
-        help="JSONL query vectors for --retriever dense",
+        help="JSONL query vectors for --retriever dense or ivf",
+    )
+    bench.add_argument(
+        "--nlist",
+        type=int,
+        default=8,
+        help="IVF clusters for --retriever ivf (default: 8)",
+    )
+    bench.add_argument(
+        "--nprobe",
+        type=int,
+        default=2,
+        help="IVF clusters scanned per query for --retriever ivf (default: 2)",
     )
     bench.add_argument(
         "--k",
@@ -92,7 +107,7 @@ def _check_embedding_ids(
 
 
 def _dense_search(
-    index: DenseIndex,
+    index: DenseIndex | IvfIndex,
     query_vectors: dict[str, tuple[float, ...]],
     queries: dict[str, str],
 ):
@@ -114,30 +129,47 @@ def _dense_search(
 
 
 def _run(args: argparse.Namespace) -> dict[str, Any]:
-    dense = args.retriever == "dense"
-    if dense and (args.corpus_embeddings is None or args.query_embeddings is None):
+    needs_embeddings = args.retriever in ("dense", "ivf")
+    if needs_embeddings and (
+        args.corpus_embeddings is None or args.query_embeddings is None
+    ):
         raise ValueError(
-            "--retriever dense requires --corpus-embeddings and --query-embeddings"
+            f"--retriever {args.retriever} requires --corpus-embeddings and --query-embeddings"
         )
-    if not dense and (args.corpus_embeddings is not None or args.query_embeddings is not None):
-        raise ValueError("--corpus-embeddings and --query-embeddings require --retriever dense")
+    if not needs_embeddings and (
+        args.corpus_embeddings is not None or args.query_embeddings is not None
+    ):
+        raise ValueError(
+            "--corpus-embeddings and --query-embeddings require --retriever dense or ivf"
+        )
     dataset = load_beir(args.dataset)
     if args.retriever == "tfidf":
         search = TfidfIndex(dataset.corpus).search
         retriever: dict[str, Any] = {"name": "tfidf"}
-    elif args.retriever == "dense":
+    elif needs_embeddings:
         doc_vectors = load_embeddings(args.corpus_embeddings)
         query_vectors = load_embeddings(args.query_embeddings)
         _check_embedding_ids(doc_vectors, list(dataset.corpus), "corpus")
         _check_embedding_ids(query_vectors, list(dataset.queries), "query")
-        index = DenseIndex(doc_vectors)
+        if args.retriever == "dense":
+            index: DenseIndex | IvfIndex = DenseIndex(doc_vectors)
+            retriever = {
+                "name": "dense",
+                "dimension": index.dimension,
+                "corpus_embeddings": str(args.corpus_embeddings),
+                "query_embeddings": str(args.query_embeddings),
+            }
+        else:
+            index = IvfIndex(doc_vectors, nlist=args.nlist, nprobe=args.nprobe)
+            retriever = {
+                "name": "ivf",
+                "dimension": index.dimension,
+                "nlist": index.nlist,
+                "nprobe": index.nprobe,
+                "corpus_embeddings": str(args.corpus_embeddings),
+                "query_embeddings": str(args.query_embeddings),
+            }
         search = _dense_search(index, query_vectors, dataset.queries)
-        retriever = {
-            "name": "dense",
-            "dimension": index.dimension,
-            "corpus_embeddings": str(args.corpus_embeddings),
-            "query_embeddings": str(args.query_embeddings),
-        }
     else:
         bm25 = BM25Index(dataset.corpus, k1=args.k1, b=args.b)
         if args.retriever == "bm25":
