@@ -13,6 +13,8 @@ from . import __version__
 from .benchmark import run_benchmark
 from .bm25 import BM25Index
 from .data import load_beir
+from .hybrid import DEFAULT_DEPTH, DEFAULT_RRF_K, fused_search
+from .tfidf import TfidfIndex
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -27,6 +29,12 @@ def build_parser() -> argparse.ArgumentParser:
         required=True,
         type=Path,
         help="directory with corpus.jsonl, queries.jsonl and qrels/test.tsv",
+    )
+    bench.add_argument(
+        "--retriever",
+        choices=("bm25", "tfidf", "hybrid"),
+        default="bm25",
+        help="retriever to evaluate: bm25, tfidf, or rrf fusion of both (default: bm25)",
     )
     bench.add_argument(
         "--k",
@@ -48,12 +56,30 @@ def build_parser() -> argparse.ArgumentParser:
 
 def _run(args: argparse.Namespace) -> dict[str, Any]:
     dataset = load_beir(args.dataset)
-    index = BM25Index(dataset.corpus, k1=args.k1, b=args.b)
-    result = run_benchmark(dataset, index.search, k=args.k)
+    if args.retriever == "tfidf":
+        search = TfidfIndex(dataset.corpus).search
+        retriever: dict[str, Any] = {"name": "tfidf"}
+    else:
+        bm25 = BM25Index(dataset.corpus, k1=args.k1, b=args.b)
+        if args.retriever == "bm25":
+            search = bm25.search
+            retriever = {"name": "bm25", "k1": bm25.k1, "b": bm25.b}
+        else:
+            tfidf = TfidfIndex(dataset.corpus)
+            search = fused_search([bm25.search, tfidf.search])
+            retriever = {
+                "name": "hybrid",
+                "components": ["bm25", "tfidf"],
+                "k1": bm25.k1,
+                "b": bm25.b,
+                "rrf_k": DEFAULT_RRF_K,
+                "depth": DEFAULT_DEPTH,
+            }
+    result = run_benchmark(dataset, search, k=args.k)
     return {
         "dataset": str(args.dataset),
         "version": __version__,
-        "retriever": {"name": "bm25", "k1": index.k1, "b": index.b},
+        "retriever": retriever,
         "n_docs": len(dataset.corpus),
         **result,
     }

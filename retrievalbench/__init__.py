@@ -3,19 +3,24 @@
 from .benchmark import run_benchmark
 from .bm25 import BM25Index, tokenize
 from .data import Dataset, load_beir
+from .hybrid import fused_search, reciprocal_rank_fusion
 from .metrics import evaluate_rankings, ndcg_at_k, recall_at_k, reciprocal_rank
+from .tfidf import TfidfIndex
 
 __version__ = "0.1.0"
 
 __all__ = [
     "BM25Index",
     "Dataset",
+    "TfidfIndex",
     "__version__",
     "evaluate_rankings",
+    "fused_search",
     "load_beir",
     "ndcg_at_k",
     "recall_at_k",
     "reciprocal_rank",
+    "reciprocal_rank_fusion",
     "run_benchmark",
     "tokenize",
 ]

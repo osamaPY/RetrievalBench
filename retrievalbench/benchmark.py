@@ -6,11 +6,10 @@ import math
 import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from itertools import islice
-from numbers import Real
 from statistics import median
 from typing import TypedDict
 
-from ._validation import positive_int, validated_grades
+from ._validation import positive_int, validated_grades, validated_result_ids
 from .data import Dataset
 from .metrics import evaluate_rankings
 
@@ -39,18 +38,7 @@ def _p95(sorted_values: Sequence[float]) -> float:
 def _extract_ids(
     results: Iterable[tuple[str, float]], corpus: Mapping[str, str]
 ) -> list[str]:
-    doc_ids: list[str] = []
-    for item in results:
-        if not isinstance(item, (tuple, list)) or len(item) != 2:
-            raise ValueError("search must return (document_id, score) pairs")
-        doc_id, score = item
-        if not isinstance(doc_id, str):
-            raise ValueError("search results must contain string document ids")
-        if isinstance(score, bool) or not isinstance(score, Real):
-            raise ValueError(f"search score for {doc_id!r} must be a finite number")
-        if not math.isfinite(float(score)):
-            raise ValueError(f"search score for {doc_id!r} must be a finite number")
-        doc_ids.append(doc_id)
+    doc_ids = validated_result_ids(results)
     for doc_id in doc_ids:
         if doc_id not in corpus:
             raise ValueError(f"search returned unknown document id {doc_id!r}")

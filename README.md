@@ -2,8 +2,8 @@
 
 A small search evaluation engine. It scores retrieval runs with standard IR
 metrics on local BEIR-format datasets and ships a pure-Python Okapi BM25
-baseline, so a benchmark result can be reproduced with `pytest` and the CLI
-instead of relying on a hosted service.
+baseline plus TF-IDF and reciprocal rank fusion, so a benchmark result can be
+reproduced with `pytest` and the CLI instead of relying on a hosted service.
 
 Everything here uses the Python standard library at runtime. There are no
 network calls and no dataset downloads.
@@ -14,6 +14,11 @@ network calls and no dataset downloads.
   and `evaluate_rankings` to average them over judged queries.
 - `retrievalbench.bm25`: in-memory BM25 index with configurable `k1` and `b`,
   lowercase Unicode tokenization, and deterministic tie-breaking by document id.
+- `retrievalbench.tfidf`: in-memory TF-IDF cosine similarity index using smoothed
+  idf, raw term frequency, and L2-normalized document and query vectors.
+- `retrievalbench.hybrid`: reciprocal rank fusion (`reciprocal_rank_fusion`) and
+  `fused_search` to combine any retrievers that share the `search(query, k)`
+  signature.
 - `retrievalbench.data`: loader and validation for BEIR-style `corpus.jsonl`,
   `queries.jsonl`, and `qrels/test.tsv` files.
 - `retrievalbench.benchmark`: runs a search function over judged queries and
@@ -93,6 +98,12 @@ BM25 uses `log(1 + (N - df + 0.5) / (df + 0.5))` for IDF and
 `qtf * idf * tf * (k1 + 1) / (tf + k1 * (1 - b + b * dl / avgdl))` per query
 term, with defaults `k1=1.5` and `b=0.75`.
 
+TF-IDF uses idf `log((1 + N) / (1 + df)) + 1` and cosine similarity over
+L2-normalized raw-tf vectors. Hybrid mode fuses BM25 and TF-IDF with reciprocal
+rank fusion: a document at 1-based rank `r` in one ranking gets `1 / (60 + r)`,
+scores from both rankings are summed, and ties break by document id. Each
+retriever is asked for the top 100 candidates by default before fusion.
+
 ## Quickstart
 
 From a repository checkout, run the included demo:
@@ -139,16 +150,20 @@ wrote result.json
 ```
 
 `--k1` (0 to 100) and `--b` (0 to 1) change the BM25 parameters. The JSON file
-records the package version, BM25 parameters, metrics, and latency summary.
+records the package version, retriever parameters, metrics, and latency summary.
+`--retriever bm25|tfidf|hybrid` selects the retriever (default `bm25`);
+`hybrid` fuses BM25 and TF-IDF.
 
 ## Library use
 
 ```python
-from retrievalbench import BM25Index, load_beir, run_benchmark
+from retrievalbench import BM25Index, TfidfIndex, fused_search, load_beir, run_benchmark
 
 dataset = load_beir("path/to/dataset")
-index = BM25Index(dataset.corpus, k1=1.5, b=0.75)
-result = run_benchmark(dataset, index.search, k=10)
+bm25 = BM25Index(dataset.corpus, k1=1.5, b=0.75)
+tfidf = TfidfIndex(dataset.corpus)
+hybrid = fused_search([bm25.search, tfidf.search])
+result = run_benchmark(dataset, hybrid, k=10)
 
 print(result["metrics"])
 print(result["latency_ms"])
@@ -165,13 +180,16 @@ pytest
 ```
 
 The suite covers metric formulas and validation, BM25 scoring and tie-breaking,
-dataset parsing errors, benchmark aggregation, and the CLI.
+TF-IDF scoring, reciprocal rank fusion, dataset parsing errors, benchmark
+aggregation, and the CLI.
 
 ## Limitations
 
-- Only an in-memory BM25 baseline is included; other retrievers can be scored
-  through the Python API. The corpus, postings, and rankings all live in
-  memory, so this is meant for small datasets.
+- Only in-memory lexical retrievers (BM25 and TF-IDF) and reciprocal rank fusion
+  are included; there are no dense embeddings, ANN indexes, rerankers, or
+  learned fusion weights. Other retrievers can be scored through the Python API.
+  The corpus, postings, and rankings all live in memory, so this is meant for
+  small datasets.
 - No stemming, stopword removal, or query expansion; tokens are lowercase
   Unicode words.
 - Latency is measured in-process in a single run, with no warm-up and no

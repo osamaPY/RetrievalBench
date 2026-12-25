@@ -113,6 +113,65 @@ def test_benchmark_command_reports_errors(tiny_dataset_dir, tmp_path, capsys):
     assert "between 0 and 1" in capsys.readouterr().err
 
 
+def test_tfidf_retriever_json(tiny_dataset_dir, capsys):
+    output = tiny_dataset_dir / "tfidf.json"
+    code = main(
+        [
+            "benchmark",
+            "--dataset",
+            str(tiny_dataset_dir),
+            "--retriever",
+            "tfidf",
+            "--k",
+            "2",
+            "--json",
+            str(output),
+        ]
+    )
+    assert code == 0
+    assert "ndcg@2: 0.8155" in capsys.readouterr().out
+    payload = json.loads(output.read_text(encoding="utf-8"))
+    assert payload["retriever"] == {"name": "tfidf"}
+    assert payload["metrics"]["mrr"] == pytest.approx(0.75)
+
+
+def test_hybrid_retriever_json(tiny_dataset_dir, capsys):
+    output = tiny_dataset_dir / "hybrid.json"
+    code = main(
+        [
+            "benchmark",
+            "--dataset",
+            str(tiny_dataset_dir),
+            "--retriever",
+            "hybrid",
+            "--k",
+            "2",
+            "--json",
+            str(output),
+        ]
+    )
+    assert code == 0
+    capsys.readouterr()
+    payload = json.loads(output.read_text(encoding="utf-8"))
+    assert payload["retriever"] == {
+        "name": "hybrid",
+        "components": ["bm25", "tfidf"],
+        "k1": 1.5,
+        "b": 0.75,
+        "rrf_k": 60,
+        "depth": 100,
+    }
+    assert payload["metrics"]["recall@2"] == pytest.approx(1.0)
+    assert payload["metrics"]["mrr"] == pytest.approx(0.75)
+
+
+def test_unknown_retriever_is_rejected(tiny_dataset_dir, capsys):
+    with pytest.raises(SystemExit) as excinfo:
+        main(["benchmark", "--dataset", str(tiny_dataset_dir), "--retriever", "dense"])
+    assert excinfo.value.code == 2
+    assert "invalid choice" in capsys.readouterr().err
+
+
 def test_module_invocation(tiny_dataset_dir):
     repo_root = Path(__file__).resolve().parents[1]
     proc = subprocess.run(

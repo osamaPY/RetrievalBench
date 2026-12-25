@@ -9,7 +9,7 @@ from collections.abc import Mapping
 from heapq import nsmallest
 from numbers import Real
 
-from ._validation import positive_int
+from ._validation import positive_int, validated_corpus
 
 _TOKEN_RE = re.compile(r"[^\W_]+")
 
@@ -38,10 +38,7 @@ class BM25Index:
     """
 
     def __init__(self, corpus: Mapping[str, str], *, k1: float = 1.5, b: float = 0.75):
-        if not isinstance(corpus, Mapping):
-            raise TypeError("corpus must be a mapping from document id to text")
-        if not corpus:
-            raise ValueError("corpus must contain at least one document")
+        documents = validated_corpus(corpus)
         k1 = _check_parameter(k1, "k1")
         if k1 < 0:
             raise ValueError("k1 must be non-negative")
@@ -56,11 +53,7 @@ class BM25Index:
         self._postings: dict[str, list[tuple[str, int]]] = {}
         lengths: dict[str, int] = {}
         total_tokens = 0
-        for doc_id, text in corpus.items():
-            if not isinstance(doc_id, str) or not doc_id:
-                raise ValueError("document ids must be non-empty strings")
-            if not isinstance(text, str):
-                raise TypeError(f"text for document {doc_id!r} must be a string")
+        for doc_id, text in documents:
             tokens = tokenize(text)
             counts = Counter(tokens)
             length = len(tokens)
