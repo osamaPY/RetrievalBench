@@ -2,26 +2,18 @@
 
 [Leaderboard report](https://osamapy.github.io/RetrievalBench/)
 
-A small search evaluation engine. It scores retrieval runs with standard IR
-metrics on local BEIR-format datasets and ships a pure-Python Okapi BM25
-baseline plus TF-IDF, exact cosine similarity over precomputed dense vectors,
-an approximate IVF index over the same vectors, reciprocal rank fusion and a
-Dirichlet query-likelihood reranker, so a
-benchmark result can be reproduced with `pytest` and the CLI instead of
-relying on a hosted service.
-
-Everything here uses the Python standard library at runtime. There are no
-network calls and no dataset downloads.
+A small search evaluation engine in Python. It loads BEIR-format datasets,
+scores retrieval runs with standard IR metrics, and includes several
+retrievers to compare. Everything uses the standard library at runtime, with
+no network calls and no dataset downloads.
 
 ## What is included
 
-- `retrievalbench.metrics`: Recall@k, graded nDCG@k, MRR (mean reciprocal rank),
-  `evaluate_rankings` to average them over judged queries, and `paired_bootstrap`
-  for a paired 95% confidence interval on the difference between two runs.
+- `retrievalbench.metrics`: Recall@k, graded nDCG@k, MRR,
+  `evaluate_rankings`, and `paired_bootstrap`.
 - `retrievalbench.bm25`: in-memory BM25 index with configurable `k1` and `b`,
   lowercase Unicode tokenization, and deterministic tie-breaking by document id.
-- `retrievalbench.tfidf`: in-memory TF-IDF cosine similarity index using smoothed
-  idf, raw term frequency, and L2-normalized document and query vectors.
+- `retrievalbench.tfidf`: in-memory TF-IDF cosine similarity index.
 - `retrievalbench.dense`: `DenseIndex` ranks documents by exact cosine
   similarity between precomputed vectors, `IvfIndex` does approximate cosine
   search by clustering them into k-means lists and probing the nearest lists,
@@ -38,11 +30,8 @@ network calls and no dataset downloads.
 - `retrievalbench.cli`: `retrievalbench benchmark --dataset <dir>` prints a
   summary and can write the result as JSON;
   `--retriever bm25|tfidf|hybrid|dense|ivf` picks the retriever.
-- `reports/build_report.py`: runs BM25, TF-IDF, hybrid, dense and IVF (random
-  projection vectors) on a deterministic synthetic collection, with and without
-  the query-likelihood reranker, and writes a self-contained leaderboard page to
-  `docs/index.html` (documents, queries, recall@10, nDCG@10, MRR, latency,
-  index memory, and paired bootstrap intervals against BM25).
+- `reports/build_report.py`: builds the synthetic leaderboard report in
+  `docs/index.html`.
 
 ## Install
 
@@ -310,13 +299,12 @@ errors, benchmark aggregation, and the CLI.
 
 ## Limitations
 
-- Only in-memory lexical retrievers (BM25 and TF-IDF), exact cosine search and
-  a k-means IVF index over precomputed dense vectors, reciprocal rank fusion
-  and the Dirichlet query-likelihood reranker are included; there is no
-  built-in embedding model, no compressed or graph ANN index, no learned
-  reranker, and no learned fusion weights. Other retrievers can be scored
-  through the Python API. The corpus, postings, vectors, and rankings all live
-  in memory, so this is meant for small datasets.
+- Only in-memory retrievers are included (BM25, TF-IDF, exact and k-means IVF
+  dense search, reciprocal rank fusion, and the query-likelihood reranker).
+  There is no built-in embedding model, compressed or graph ANN index, learned
+  reranker, or learned fusion weights. Other retrievers can be scored through
+  the Python API. The corpus, postings, vectors, and rankings all live in
+  memory, so this is meant for small datasets.
 - No stemming, stopword removal, or query expansion; tokens are lowercase
   Unicode words.
 - Latency is measured in-process in a single run, with no warm-up and no
