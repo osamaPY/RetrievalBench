@@ -1,4 +1,4 @@
-"""Retrieval evaluation metrics and a pure-Python BM25 baseline."""
+"""Retrieval evaluation metrics and in-memory retrievers for BEIR-format datasets."""
 
 from .benchmark import run_benchmark
 from .bm25 import BM25Index, tokenize
@@ -15,7 +15,7 @@ from .metrics import (
 from .rerank import query_likelihood_rerank
 from .tfidf import TfidfIndex
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 __all__ = [
     "BM25Index",

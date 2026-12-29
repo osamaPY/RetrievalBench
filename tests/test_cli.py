@@ -1,11 +1,13 @@
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 
+from retrievalbench import __version__
 from retrievalbench.cli import main
 
 
@@ -37,7 +39,7 @@ def test_benchmark_command_writes_json(tiny_dataset_dir, capsys):
     assert code == 0
     payload = json.loads(output.read_text(encoding="utf-8"))
     assert payload["dataset"] == str(tiny_dataset_dir)
-    assert payload["version"] == "0.1.0"
+    assert payload["version"] == __version__
     assert payload["retriever"] == {"name": "bm25", "k1": 1.5, "b": 0.75}
     assert payload["n_docs"] == 4
     assert payload["n_queries"] == 2
@@ -45,6 +47,15 @@ def test_benchmark_command_writes_json(tiny_dataset_dir, capsys):
     assert payload["metrics"]["mrr"] == pytest.approx(0.75)
     assert payload["latency_ms"]["p95"] >= payload["latency_ms"]["median"] >= 0.0
     assert f"wrote {output}" in capsys.readouterr().out
+
+
+def test_package_version_matches_pyproject():
+    pyproject = (Path(__file__).resolve().parents[1] / "pyproject.toml").read_text(
+        encoding="utf-8"
+    )
+    match = re.search(r'^version\s*=\s*"([^"]+)"', pyproject, re.MULTILINE)
+    assert match is not None
+    assert match.group(1) == __version__
 
 
 def test_non_default_bm25_parameters_change_result(tmp_path, write_dataset, capsys):
