@@ -127,10 +127,12 @@ def _load_qrels(
     return qrels
 
 
-def load_beir(directory: str | Path) -> Dataset:
-    """Load ``corpus.jsonl``, ``queries.jsonl`` and ``qrels/test.tsv`` from a directory."""
+def load_beir(directory: str | Path, split: str = "test") -> Dataset:
+    """Load ``corpus.jsonl``, ``queries.jsonl`` and ``qrels/<split>.tsv`` from a directory."""
+    if not isinstance(split, str) or not split or split in (".", "..") or "/" in split or "\\" in split:
+        raise ValueError("split must be a plain file name such as test or dev")
     path = Path(directory)
     corpus = _load_corpus(path / "corpus.jsonl")
     queries = _load_queries(path / "queries.jsonl")
-    qrels = _load_qrels(path / "qrels" / "test.tsv", queries, corpus)
+    qrels = _load_qrels(path / "qrels" / f"{split}.tsv", queries, corpus)
     return Dataset(corpus=corpus, queries=queries, qrels=qrels)

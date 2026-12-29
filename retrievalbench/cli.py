@@ -30,7 +30,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--dataset",
         required=True,
         type=Path,
-        help="directory with corpus.jsonl, queries.jsonl and qrels/test.tsv",
+        help="directory with corpus.jsonl, queries.jsonl and qrels/<split>.tsv",
+    )
+    bench.add_argument(
+        "--split",
+        default="test",
+        help="qrels split name: reads qrels/<split>.tsv (default: test)",
     )
     bench.add_argument(
         "--retriever",
@@ -142,7 +147,7 @@ def _run(args: argparse.Namespace) -> dict[str, Any]:
         raise ValueError(
             "--corpus-embeddings and --query-embeddings require --retriever dense or ivf"
         )
-    dataset = load_beir(args.dataset)
+    dataset = load_beir(args.dataset, split=args.split)
     if args.retriever == "tfidf":
         search = TfidfIndex(dataset.corpus).search
         retriever: dict[str, Any] = {"name": "tfidf"}
@@ -193,6 +198,7 @@ def _run(args: argparse.Namespace) -> dict[str, Any]:
     return {
         "dataset": str(args.dataset),
         "version": __version__,
+        "split": args.split,
         "retriever": retriever,
         "n_docs": len(dataset.corpus),
         **result,
@@ -215,7 +221,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             inputs = [
                 args.dataset / "corpus.jsonl",
                 args.dataset / "queries.jsonl",
-                args.dataset / "qrels" / "test.tsv",
+                args.dataset / "qrels" / f"{args.split}.tsv",
             ]
             if args.corpus_embeddings is not None:
                 inputs.append(args.corpus_embeddings)

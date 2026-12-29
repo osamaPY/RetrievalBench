@@ -40,7 +40,7 @@ Requires Python 3.10+.
 Install the tagged release from GitHub:
 
 ```powershell
-pip install "retrievalbench @ git+https://github.com/osamaPY/RetrievalBench.git@v0.2.0"
+pip install "retrievalbench @ git+https://github.com/osamaPY/RetrievalBench.git@v0.3.0"
 ```
 
 For development:
@@ -65,6 +65,8 @@ my-dataset/
 
 Rules the loader enforces:
 
+- `load_beir(dir, split=...)` and `--split` read `qrels/<split>.tsv`; the
+  default split is `test`.
 - Document and query ids must be unique non-empty strings without surrounding
   whitespace.
 - A document must have a string `text` field; an optional `title` is prepended
@@ -175,8 +177,9 @@ latency ms: median 0.008, p95 0.013
 wrote result.json
 ```
 
-`--k1` (0 to 100) and `--b` (0 to 1) change the BM25 parameters. The JSON file
-records the package version, retriever parameters, metrics, and latency summary.
+`--k1` (0 to 100) and `--b` (0 to 1) change the BM25 parameters. `--split dev`
+evaluates against `qrels/dev.tsv` instead of `test.tsv`. The JSON file records
+the package version, split, retriever parameters, metrics, and latency summary.
 `--retriever bm25|tfidf|hybrid|dense|ivf` selects the retriever (default
 `bm25`); `hybrid` fuses BM25 and TF-IDF, and `dense` and `ivf` need precomputed
 embeddings. `--rerank lm` adds the query-likelihood reranker on top of the
@@ -295,7 +298,7 @@ pytest
 The suite covers metric formulas and validation, BM25 scoring and tie-breaking,
 TF-IDF scoring, dense cosine search, IVF clustering and list probing, embedding
 loading, reciprocal rank fusion, query-likelihood reranking, dataset parsing
-errors, benchmark aggregation, and the CLI.
+errors and split selection, benchmark aggregation, and the CLI.
 
 ## Limitations
 
