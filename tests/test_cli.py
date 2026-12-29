@@ -122,6 +122,9 @@ def test_benchmark_command_reports_errors(tiny_dataset_dir, tmp_path, capsys):
     code = main(["benchmark", "--dataset", str(tiny_dataset_dir), "--b", "2"])
     assert code == 1
     assert "between 0 and 1" in capsys.readouterr().err
+    code = main(["benchmark", "--dataset", str(tiny_dataset_dir), "--split", "../dev"])
+    assert code == 1
+    assert "plain file name" in capsys.readouterr().err
 
 
 def test_tfidf_retriever_json(tiny_dataset_dir, capsys):
@@ -485,3 +488,54 @@ def test_module_invocation(tiny_dataset_dir):
     )
     assert proc.returncode == 0, proc.stderr
     assert "recall@2: 1.0000" in proc.stdout
+
+
+def test_split_option_selects_qrels_file(tiny_dataset_dir, capsys):
+    dev_qrels = tiny_dataset_dir / "qrels" / "dev.tsv"
+    dev_qrels.write_text(
+        "query-id\tcorpus-id\tscore\nq1\td1\t1\n", encoding="utf-8"
+    )
+    output = tiny_dataset_dir / "dev.json"
+    code = main(
+        [
+            "benchmark",
+            "--dataset",
+            str(tiny_dataset_dir),
+            "--split",
+            "dev",
+            "--k",
+            "1",
+            "--json",
+            str(output),
+        ]
+    )
+    assert code == 0
+    out = capsys.readouterr().out
+    assert "evaluated queries: 1, k: 1" in out
+    assert "recall@1: 1.0000" in out
+    payload = json.loads(output.read_text(encoding="utf-8"))
+    assert payload["split"] == "dev"
+    assert payload["n_queries"] == 1
+    assert payload["metrics"]["recall@1"] == pytest.approx(1.0)
+
+
+def test_json_path_cannot_overwrite_selected_qrels(tiny_dataset_dir, capsys):
+    dev_qrels = tiny_dataset_dir / "qrels" / "dev.tsv"
+    dev_qrels.write_text(
+        "query-id\tcorpus-id\tscore\nq1\td1\t1\n", encoding="utf-8"
+    )
+    original = dev_qrels.read_bytes()
+    code = main(
+        [
+            "benchmark",
+            "--dataset",
+            str(tiny_dataset_dir),
+            "--split",
+            "dev",
+            "--json",
+            str(dev_qrels),
+        ]
+    )
+    assert code == 1
+    assert "must not overwrite" in capsys.readouterr().err
+    assert dev_qrels.read_bytes() == original

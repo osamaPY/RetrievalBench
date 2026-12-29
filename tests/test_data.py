@@ -134,3 +134,30 @@ def test_qrels_oversized_field_raises_value_error(tmp_path, write_dataset):
     )
     with pytest.raises(ValueError, match="invalid TSV"):
         load_beir(root)
+
+
+def test_load_beir_reads_requested_split(tmp_path, write_dataset):
+    root = write_dataset(
+        tmp_path / "ds",
+        corpus=[{"_id": "d1", "text": "alpha"}, {"_id": "d2", "text": "beta"}],
+        queries=[{"_id": "q1", "text": "alpha"}],
+        qrels_rows=[("q1", "d1", 1)],
+    )
+    (root / "qrels" / "dev.tsv").write_text(
+        "query-id\tcorpus-id\tscore\nq1\td2\t1\n", encoding="utf-8"
+    )
+    assert load_beir(root).qrels == {"q1": {"d1": 1}}
+    assert load_beir(root, split="dev").qrels == {"q1": {"d2": 1}}
+
+
+def test_load_beir_missing_split_raises_file_not_found(tmp_path, write_dataset):
+    root = _base_dataset(tmp_path / "ds", write_dataset)
+    with pytest.raises(FileNotFoundError, match="dev.tsv"):
+        load_beir(root, split="dev")
+
+
+@pytest.mark.parametrize("split", ["", ".", "..", "dev/test", "dev\\test", 5])
+def test_load_beir_rejects_invalid_split(tmp_path, write_dataset, split):
+    root = _base_dataset(tmp_path / "ds", write_dataset)
+    with pytest.raises(ValueError, match="plain file name"):
+        load_beir(root, split=split)

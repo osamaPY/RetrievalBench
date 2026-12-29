@@ -15,7 +15,7 @@ from .metrics import (
 from .rerank import query_likelihood_rerank
 from .tfidf import TfidfIndex
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 
 __all__ = [
     "BM25Index",
