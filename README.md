@@ -40,7 +40,7 @@ Requires Python 3.10+.
 Install the tagged release from GitHub:
 
 ```powershell
-pip install "retrievalbench @ git+https://github.com/osamaPY/RetrievalBench.git@v0.1.0"
+pip install "retrievalbench @ git+https://github.com/osamaPY/RetrievalBench.git@v0.2.0"
 ```
 
 For development:
